@@ -1,15 +1,50 @@
 from __future__ import annotations
 
+from typing import Any
+
 import dash
-from dash import Input, Output, callback_context
+from dash import Input, Output, callback_context, html
 
 from carm_roofline.gui.callbacks.state import CallbackState
-from carm_roofline.gui.data import ActivePanel
+from carm_roofline.gui.data import PARAVER_POINT_ROLE, ActivePanel, RoofStore
 from carm_roofline.gui.ids import BenchmarkPanelID, NavbarID, PlotAreaID, ProfilePanelID, StoreID
 
 
 def register_navigation_callbacks(app: dash.Dash, state: CallbackState) -> None:
     """Register navigation controls and active-panel presentation callbacks."""
+
+    @app.callback(
+        Output(NavbarID.WARNINGS, "children"),
+        Output(NavbarID.WARNINGS, "style"),
+        Output(NavbarID.WARNINGS_TOOLTIP, "children"),
+        Input(StoreID.ROOF_STORE, "data"),
+        Input(PlotAreaID.ROOFLINE_PLOT, "figure"),
+    )
+    def _update_warnings(
+        store_data: dict[str, Any] | None, figure: dict[str, Any] | None
+    ) -> tuple[str, dict[str, str], html.Ul]:
+        store = RoofStore.from_dict(store_data or {})
+        warnings: list[str] = []
+        if state.mode.has_export_tab and store.settings.paraver_cluster_distance != 0:
+            warnings.append("Point clustering is active. Not all Paraver bursts are visible on the plot.")
+        if state.mode.has_export_tab:
+            point_count = sum(
+                len(trace.get("x", []))
+                for trace in (figure or {}).get("data", [])
+                if isinstance(trace.get("meta"), dict)
+                and trace["meta"].get("carm_role") == PARAVER_POINT_ROLE
+                and trace.get("visible", True) is True
+            )
+            if point_count > 1000:
+                warnings.append(
+                    f"A large number of points ({point_count}) are being plotted. This may degrade performance. "
+                    "Use clustering (Paraver > Clustering distance) to merge nearby points, or reduce the time window."
+                )
+        return (
+            f"⚠ {len(warnings)} warnings",
+            {} if warnings else {"display": "none"},
+            html.Ul([html.Li(warning) for warning in warnings]),
+        )
 
     @app.callback(
         Output(StoreID.ACTIVE_PANEL, "data"),

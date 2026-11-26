@@ -47,6 +47,8 @@ class NavbarID(ID):
     BTN_PROFILE = "btn-profile"
     BTN_SETTINGS = "btn-settings"
     BTN_EXPORT = "btn-export"
+    WARNINGS = "navbar-warnings"
+    WARNINGS_TOOLTIP = "navbar-warnings-tooltip"
     TOOLTIP_CARM_VIEW = "tooltip-carm-view"
     TOOLTIP_BENCHMARK = "tooltip-benchmark"
     TOOLTIP_PROFILE = "tooltip-profile"

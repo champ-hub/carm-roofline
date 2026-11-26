@@ -318,6 +318,19 @@ def build_navbar(active_panel: ActivePanel, mode: GUIMode = GUIMode.CARM) -> htm
                         className="navbar-logo",
                     ),
                     html.Span("CARM Tool", className="navbar-title"),
+                    html.Button(
+                        id=NavbarID.WARNINGS,
+                        className="navbar-warnings",
+                        style={"display": "none"},
+                        type="button",
+                    ),
+                    dbc.Tooltip(
+                        id=NavbarID.WARNINGS_TOOLTIP,
+                        target=NavbarID.WARNINGS,
+                        trigger="hover focus",
+                        placement="bottom",
+                        className="navbar-warnings-tooltip",
+                    ),
                 ],
             ),
             # Right: toggle buttons
