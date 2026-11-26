@@ -20,6 +20,14 @@ A range slider above the plot, in seconds, covering the trace extent. Drag the h
 
 Time, arithmetic-intensity, and duration filters affect only the displayed view, not the exported files.
 
+## Clustering
+
+Use **Clustering distance** to combine nearby points and make dense plots easier to read. Clustering is off by default; moving the slider right brings more distant points together. Distance is measured on the plot's logarithmic axes. In code mode, only points with the same Paraver code will be combined; in gradient mode, any nearby points will be combined.
+
+Hover over a cluster to see how many bursts it represents. FLOPs, bytes, and duration are summed, while arithmetic intensity and performance are calculated from those totals. Instruction-set shares are weighted by FLOPs, and gradient values by duration. If the bursts have different load/store ratios, the combined ratio is unavailable.
+
+Clustering only changes the plot, and does not affect exports.
+
 ## Coloring
 
 Five modes:

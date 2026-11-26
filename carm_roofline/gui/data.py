@@ -14,6 +14,7 @@ import plotly.graph_objects as go
 from carm_roofline.core.units import Bandwidth, Bytes, Frequency, Operations, Performance, Seconds
 from carm_roofline.gui.colors import COLOR_MODE_PARAVER, point_colors
 from carm_roofline.gui.config import GUISettings
+from carm_roofline.gui.paraver_clustering import cluster_paraver_trace
 from carm_roofline.gui.providers import (
     AI_FILTER_DEFAULT_AI,
     DURATION_FILTER_DEFAULT_S,
@@ -1240,6 +1241,8 @@ def build_paraver_figure(
     runtime_min = runtime_range = 0.0
     if has_points:
         assert trace is not None and paraver is not None
+        if s.paraver_cluster_distance > 0:
+            trace = cluster_paraver_trace(trace, paraver.window_mode, s.paraver_cluster_distance)
         duration_s = trace_metric(trace, "duration_s")
         runtime_min = float(duration_s.min())
         runtime_max = float(duration_s.max())

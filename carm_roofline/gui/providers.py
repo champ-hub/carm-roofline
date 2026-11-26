@@ -384,7 +384,7 @@ def _format_paraver_tooltip(label: str, row: TraceRow, state_label: str | None) 
     parts = [f"<b>{label}</b>", f"<i>{row.thread_id}</i>"]
     value = float(row.state_code)
     if not math.isnan(value):
-        shown = f"{value:g}" if value.is_integer() else f"{value}"
+        shown = str(int(value)) if value.is_integer() else f"{value:.6g}"
         if state_label is not None:
             shown = f"{shown} ({state_label})"
         parts += ["<b>Paraver Value</b>", f"  {shown}"]

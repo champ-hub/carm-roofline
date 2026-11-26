@@ -420,6 +420,7 @@ def test_paraver_menu_settings_persist_across_sessions(
         (ExportPanelID.SLIDER_DURATION_THRESHOLD, -3),
         (ExportPanelID.SWITCH_SEMANTIC_WINDOW, True),
         (ExportPanelID.RADIO_COLOR_MODE, "isa"),
+        (ExportPanelID.SLIDER_CLUSTER_DISTANCE, 0.35),
     ):
         _dispatch(
             app,
@@ -449,9 +450,11 @@ def test_paraver_menu_settings_persist_across_sessions(
     assert paraver["duration_threshold"] == pytest.approx(1e-3)
     assert paraver["use_semantic_window"] is True
     assert paraver["color_mode"] == "isa"
+    assert _component(restored, str(StoreID.ROOF_STORE))["data"]["settings"]["paraver_cluster_distance"] == 0.35
     assert _component(restored, str(SettingsPanelID.SWITCH_NORMALIZE))["value"] is True
     assert _component(restored, str(ExportPanelID.SWITCH_SEMANTIC_WINDOW))["value"] is True
     assert _component(restored, str(ExportPanelID.RADIO_COLOR_MODE))["value"] == "isa"
+    assert _component(restored, str(ExportPanelID.SLIDER_CLUSTER_DISTANCE))["value"] == 0.35
 
 
 def test_carm_results_to_roofline_and_settings_via_dash_http(

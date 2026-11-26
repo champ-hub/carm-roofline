@@ -817,6 +817,26 @@ def _build_export_filter_section(store: RoofStore) -> dbc.AccordionItem:
                 DURATION_FILTER_MARKS,
                 "paraverDuration",
             ),
+            html.Div(
+                id=ExportPanelID.CLUSTER_DISTANCE_HELP_TARGET,
+                children=_build_settings_slider(
+                    "Clustering distance",
+                    ExportPanelID.SLIDER_CLUSTER_DISTANCE,
+                    store.settings.paraver_cluster_distance,
+                    min=0,
+                    max=1,
+                    step=0.05,
+                    marks={0: "Off", 0.5: "0.5", 1: "1"},
+                ),
+            ),
+            dbc.Tooltip(
+                "Distance is measured on the base-10 logarithmic plot axes. "
+                "Equal distances represent equal ratios, not equal differences. "
+                "Zero turns clustering off. Clustering changes only the displayed plot, not exports.",
+                target=ExportPanelID.CLUSTER_DISTANCE_HELP_TARGET,
+                placement="right",
+                trigger="hover focus",
+            ),
         ],
     )
 

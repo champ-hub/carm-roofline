@@ -224,6 +224,8 @@ class ExportPanelID(ID):
     STATUS_PROXIMITY = "export-status-proximity"
     SLIDER_AI_THRESHOLD = "slider-ai-threshold"
     SLIDER_DURATION_THRESHOLD = "slider-duration-threshold"
+    SLIDER_CLUSTER_DISTANCE = "slider-cluster-distance"
+    CLUSTER_DISTANCE_HELP_TARGET = "cluster-distance-help-target"
     RADIO_COLOR_MODE = "radio-color-mode"
     SWITCH_SEMANTIC_WINDOW = "switch-semantic-window"
     TOOLTIP_SEMANTIC_WINDOW = "tooltip-semantic-window"

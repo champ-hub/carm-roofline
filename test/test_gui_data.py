@@ -768,6 +768,32 @@ def test_build_paraver_figure_code_mode_groups_by_legend() -> None:
     assert "<b>Paraver Value</b><br>  1 (Running)" in markers[0].customdata[0]
 
 
+def test_paraver_figure_clusters_visible_points_and_refreshes_tooltips() -> None:
+    trace = _paraver_trace()
+    trace["legend_label"] = ["Running", "Wait", "Wait"]
+    trace["legend_color"] = ["blue", "red", "red"]
+    trace["_tooltip"] = "stale"
+    paraver = ParaverData(trace, "trace", ParaverWindowMode.CODE, "seconds", "", None)
+
+    figure = build_paraver_figure([], [], paraver, trace, settings=GUISettings(paraver_cluster_distance=0.2))
+    markers = [series for series in figure.data if series.mode == "markers"]
+    assert [len(series.x) for series in markers] == [1, 1]
+    assert markers[1].y[0] == pytest.approx(250 / 1e9)
+    assert "stale" not in markers[1].customdata[0]
+    assert len(trace) == 3
+
+
+
+def test_clustered_gradient_tooltip_limits_paraver_value_precision() -> None:
+    trace = _paraver_trace()
+    trace["state_code"] = [1.0, 2.0, 3.0]
+    trace["duration_s"] = [1.0, 2.0, 1.0]
+    paraver = ParaverData(trace, "trace", ParaverWindowMode.GRADIENT, "seconds", "", None)
+
+    figure = build_paraver_figure([], [], paraver, trace, settings=GUISettings(paraver_cluster_distance=0.4))
+    markers = [series for series in figure.data if series.mode == "markers"]
+    assert "<b>Paraver Value</b><br>  1.66667<br>" in markers[0].customdata[0]
+
 
 @pytest.mark.parametrize("window_mode", [ParaverWindowMode.CODE, ParaverWindowMode.GRADIENT])
 def test_semantic_window_hides_zero_value_bursts_in_all_plot_color_modes(

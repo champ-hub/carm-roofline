@@ -118,6 +118,18 @@ def register_paraver_callbacks(app: dash.Dash, state: CallbackState) -> None:
             _save_paraver_setting("color_mode", store.paraver_state.color_mode)
             return store.to_dict()
 
+        @app.callback(
+            Output(StoreID.ROOF_STORE, "data", allow_duplicate=True),
+            Input(ExportPanelID.SLIDER_CLUSTER_DISTANCE, "value"),
+            State(StoreID.ROOF_STORE, "data"),
+            prevent_initial_call=True,
+        )
+        def _update_cluster_distance(value: float | None, store_data: dict[str, Any] | None) -> dict[str, Any]:
+            store = RoofStore.from_dict(store_data or {})
+            store.settings.paraver_cluster_distance = float(value) if value is not None else 0.0
+            _save_paraver_setting("cluster_distance", store.settings.paraver_cluster_distance)
+            return store.to_dict()
+
         # Exports are written next to the .prv trace (legacy os.path.dirname(prv_trace_path)).
         if config.paraver_trace is not None:
             output_dir = Path(config.paraver_trace).parent

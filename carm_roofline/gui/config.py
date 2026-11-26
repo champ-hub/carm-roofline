@@ -137,6 +137,7 @@ class GUISettings:
     paraver_duration_threshold: float | None = 1e-4
     paraver_color_mode: str = "paraver"
     paraver_use_semantic_window: bool = False
+    paraver_cluster_distance: float = 0.0
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
