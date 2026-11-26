@@ -232,8 +232,12 @@ def proximity_ratio(
 
 
 def _zero_semantic_values(trace: pd.DataFrame, values: pd.Series[Any], use_semantic_window: bool) -> pd.Series[Any]:
-    """Set exported values to zero for bursts outside the semantic window."""
-    return values.where(~(trace_state_code(trace) == 0), 0) if use_semantic_window else values
+    """Set exported values to zero outside the semantic window or selection."""
+    if use_semantic_window:
+        values = values.where(trace_state_code(trace) != 0, 0)
+    if "_carm_selected" in trace:
+        values = values.where(trace["_carm_selected"], 0)
+    return values
 
 
 # Per-mode facades — uniform signature and return, so the factory callback is one

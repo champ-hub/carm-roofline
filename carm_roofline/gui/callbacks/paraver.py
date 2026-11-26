@@ -23,7 +23,7 @@ from carm_roofline.gui.export import (
     export_roof_labels,
     write_export_files,
 )
-from carm_roofline.gui.ids import ExportPanelID, ParaverID, StoreID
+from carm_roofline.gui.ids import ExportPanelID, ParaverID, PlotAreaID, StoreID
 from carm_roofline.paraver.protocol import ParaverCommand, command_line, request
 from carm_roofline.roofline_assembly import AssembledRoofline, assemble_roofline
 
@@ -161,11 +161,13 @@ def register_paraver_callbacks(app: dash.Dash, state: CallbackState) -> None:
                 Output(_spec.status, "children"),
                 Input(_spec.button, "n_clicks"),
                 State(StoreID.ROOF_STORE, "data"),
+                State(PlotAreaID.ROOFLINE_PLOT, "selectedData"),
                 prevent_initial_call=True,
             )
             def _export_mode(
                 n_clicks: int | None,
                 store_data: dict[str, Any] | None,
+                selected_data: dict[str, Any] | None,
                 _spec: ExportModeSpec = _spec,
             ) -> str:
                 if not n_clicks:
@@ -176,6 +178,15 @@ def register_paraver_callbacks(app: dash.Dash, state: CallbackState) -> None:
                 # Exports cover the whole trace, not the filtered view (paraver
                 # needs every timestamp of the loaded window).
                 trace = paraver_data.trace
+                if selected_data is not None:
+                    selected = {
+                        member
+                        for point in selected_data["points"]
+                        if "customdata" in point
+                        for member in point["customdata"][1]
+                    }
+                    trace = trace.copy()
+                    trace["_carm_selected"] = [position in selected for position in range(len(trace))]
                 if trace.empty:
                     return "Nothing to export."
                 model: AssembledRoofline | None = None

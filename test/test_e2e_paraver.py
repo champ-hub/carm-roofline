@@ -256,6 +256,8 @@ def test_paraver_trace_to_gui_and_all_exports(
     store = _component_values(layout)[(StoreID.ROOF_STORE.value, "data")]
     assert store["roofs"] == []
     store["roofs"] = RoofStore(roof_template=RoofConfig(machine="fixture-machine")).to_dict()["roofs"]
+    store["paraver"]["use_semantic_window"] = False
+    store["settings"]["paraver_cluster_distance"] = 0.0
     assert store["paraver"]["time_window"] == pytest.approx(expected_extent)
     time_window = (0.0, float(data.trace["time_s"].iloc[len(data.trace) // 2 - 1]))
     store = _dash_callback(
@@ -556,3 +558,63 @@ def test_paraver_trace_to_gui_and_all_exports(
     )
     assert default_store["paraver"]["use_semantic_window"] is False
     assert capsys.readouterr().out.count("PARAVER_PROTOCOL open_csv") == 9
+
+    # A selected cluster exports its original bursts, not its aggregated values.
+    baseline = {
+        filename: (tmp_path / filename).read_text(encoding="utf-8").splitlines()[1:]
+        for _, filename in exports
+    }
+    clustered_store = RoofStore.from_dict(store)
+    clustered_store.settings.paraver_cluster_distance = 1.0
+    clustered_figure = _dash_callback(
+        client,
+        app,
+        layout,
+        PlotAreaID.ROOFLINE_PLOT.value,
+        {(StoreID.ROOF_STORE.value, "data"): clustered_store.to_dict()},
+        StoreID.ROOF_STORE.value,
+    )
+    cluster = next(
+        customdata
+        for series in clustered_figure["data"]
+        if series.get("meta", {}).get("carm_role") == PARAVER_POINT_ROLE
+        for customdata in series["customdata"]
+        if len(customdata[1]) > 1
+    )
+    selected_positions = set(cluster[1])
+    selected_keys = {
+        (
+            str(row.thread_id),
+            f"{float(row.time_s) * 1e6:.{data.precision.time}f}",
+            f"{float(row.duration_s) * 1e6:.{data.precision.duration}f}",
+        )
+        for position, row in enumerate(data.trace.itertuples(index=False))
+        if position in selected_positions
+    }
+    monkeypatch.setattr("sys.stdin", io.StringIO("PARAVER_PROTOCOL succeed\n" * 9))
+    for button, filename in exports:
+        _dash_callback(
+            client,
+            app,
+            layout,
+            f"export-status-{button.value.removeprefix('btn-export-')}",
+            {
+                (button.value, "n_clicks"): 2,
+                (StoreID.ROOF_STORE.value, "data"): clustered_store.to_dict(),
+                (PlotAreaID.ROOFLINE_PLOT.value, "selectedData"): {
+                    "points": [{"customdata": cluster}, {"curveNumber": 0, "pointNumber": 0}]
+                },
+            },
+            button.value,
+        )
+        expected = []
+        for line in baseline[filename]:
+            row = line.split("\t")
+            if tuple(row[:3]) not in selected_keys:
+                row[3] = f"{0:.{data.precision.value}f}"
+            expected.append(tuple(row))
+        actual = [
+            tuple(line.split("\t"))
+            for line in (tmp_path / filename).read_text(encoding="utf-8").splitlines()[1:]
+        ]
+        assert Counter(actual) == Counter(expected)

@@ -43,6 +43,8 @@ Hovering a point shows its arithmetic intensity, performance, bandwidth, duratio
 
 Six export actions write CSV window files than can be opened in Paraver. To open them, click the path printed in the Paraver console.
 
+Use the plot toolbar to select points with a box or lasso. When a selection is active, only the selected points will be included in the export. The semantic window filter also applies when it is enabled. Double-click the plot to clear the selection and export all bursts again.
+
 | Action | Files | Content |
 |--------|-------|---------|
 | Performance (GFLOPS) | `carm_gflops.csv` | Per-burst GFLOPS |

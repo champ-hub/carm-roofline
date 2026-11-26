@@ -122,11 +122,15 @@ def cluster_paraver_trace(trace: pd.DataFrame, window_mode: ParaverWindowMode, d
     # Rebuild merged rows and discard tooltips so they reflect the new metrics.
     if all(len(group) == 1 for group in groups):
         return trace
-    columns = [column for column in trace.columns if column != "_tooltip"]
-    rows = [
-        trace.iloc[group[0]][columns].to_dict()
-        if len(group) == 1
-        else _aggregate(trace.iloc[group][columns], window_mode)
-        for group in groups
-    ]
-    return pd.DataFrame(rows, columns=columns)
+    columns = [column for column in trace.columns if column not in ("_tooltip", "_carm_members")]
+    rows = []
+    for group in groups:
+        row = (
+            trace.iloc[group[0]][columns].to_dict()
+            if len(group) == 1
+            else _aggregate(trace.iloc[group][columns], window_mode)
+        )
+        if "_carm_members" in trace:
+            row["_carm_members"] = [member for position in group for member in trace["_carm_members"].iloc[position]]
+        rows.append(row)
+    return pd.DataFrame(rows)

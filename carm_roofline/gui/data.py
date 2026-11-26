@@ -1241,6 +1241,10 @@ def build_paraver_figure(
     runtime_min = runtime_range = 0.0
     if has_points:
         assert trace is not None and paraver is not None
+        # Add display-only columns without copying or modifying the source data.
+        trace = trace.copy(deep=False)
+        positions = {index: position for position, index in enumerate(paraver.trace.index)}
+        trace["_carm_members"] = [[positions[index]] for index in trace.index]
         if s.paraver_cluster_distance > 0:
             trace = cluster_paraver_trace(trace, paraver.window_mode, s.paraver_cluster_distance)
         duration_s = trace_metric(trace, "duration_s")
@@ -1309,10 +1313,7 @@ def _add_paraver_point_traces(
     windows use the legend (code mode) or a colorscale (gradient mode).
     """
     if "_tooltip" not in trace.columns:
-        # ParaverProvider.load precomputes this column; direct ParaverData
-        # constructions (tests, embedded use) get it built here on a copy so the
-        # caller's frame is left untouched (it may be reused with fresh columns).
-        trace = trace.copy()
+        # The figure owns this frame; the provider precomputes tooltips when possible.
         trace["_tooltip"] = paraver_tooltips(trace, paraver.label)
     if color_mode != COLOR_MODE_PARAVER:
         _add_paraver_single_marker_trace(
@@ -1347,7 +1348,7 @@ def _add_paraver_code_mode_traces(
             settings.marker_base_size,
             settings.marker_scale_factor,
         )
-        customdata = group["_tooltip"].tolist()
+        customdata = list(zip(group["_tooltip"], group["_carm_members"]))
         fig.add_trace(
             go.Scatter(
                 x=trace_metric(group, "ai").tolist(),
@@ -1363,7 +1364,7 @@ def _add_paraver_code_mode_traces(
                 },
                 meta={"carm_role": PARAVER_POINT_ROLE},
                 customdata=customdata,
-                hovertemplate="%{customdata}<extra></extra>",
+                hovertemplate="%{customdata[0]}<extra></extra>",
             )
         )
 
@@ -1410,7 +1411,7 @@ def _add_paraver_single_marker_trace(
         settings.marker_base_size,
         settings.marker_scale_factor,
     )
-    customdata = trace["_tooltip"].tolist()
+    customdata = list(zip(trace["_tooltip"], trace["_carm_members"]))
     fig.add_trace(
         go.Scatter(
             x=trace_metric(trace, "ai").tolist(),
@@ -1421,6 +1422,6 @@ def _add_paraver_single_marker_trace(
             marker={"size": sizes, "sizemode": "area", "opacity": 0.6, **marker},
             meta={"carm_role": PARAVER_POINT_ROLE},
             customdata=customdata,
-            hovertemplate="%{customdata}<extra></extra>",
+            hovertemplate="%{customdata[0]}<extra></extra>",
         )
     )
