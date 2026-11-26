@@ -25,6 +25,7 @@ from carm_roofline.gui.ids import (
     BenchmarkPanelID,
     CarmViewPanelID,
     FolderImportID,
+    ExportPanelID,
     PlotAreaID,
     ProfilePanelID,
     RoofCardID,
@@ -397,6 +398,60 @@ def test_welcome_panel_dismissal_and_config_persistence(
     restarted = create_app(_config(results_dir))
     restarted_layout = restarted.server.test_client().get("/_dash-layout").get_json()
     assert _component(restarted_layout, str(WelcomePanelID.CONTAINER))["style"] == {"display": "none"}
+
+
+def test_paraver_menu_settings_persist_across_sessions(
+    results_dir: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    settings_path = tmp_path / "gui-settings.json"
+    monkeypatch.setattr("carm_roofline.gui.factory.gui_settings_path", lambda: settings_path)
+    monkeypatch.setattr("carm_roofline.gui.callbacks.paraver.gui_settings_path", lambda: settings_path)
+    monkeypatch.setattr("carm_roofline.gui.callbacks.settings.gui_settings_path", lambda: settings_path)
+    monkeypatch.setattr("carm_roofline.gui.factory.ParaverProvider.load", lambda self: None)
+    config = _config(results_dir)
+    config.paraver_trace = tmp_path / "trace.prv"
+    app = create_app(config)
+    client = app.server.test_client()
+    layout = client.get("/_dash-layout").get_json()
+    stale_store = _component(layout, str(StoreID.ROOF_STORE))["data"]
+
+    for control, value in (
+        (ExportPanelID.SLIDER_AI_THRESHOLD, -6),
+        (ExportPanelID.SLIDER_DURATION_THRESHOLD, -3),
+        (ExportPanelID.SWITCH_SEMANTIC_WINDOW, True),
+        (ExportPanelID.RADIO_COLOR_MODE, "isa"),
+    ):
+        _dispatch(
+            app,
+            client,
+            layout,
+            str(StoreID.ROOF_STORE),
+            "data",
+            overrides={str(control): value, str(StoreID.ROOF_STORE): stale_store},
+            changed_id=f"{control}.value",
+            input_id=str(control),
+        )
+
+    _dispatch(
+        app,
+        client,
+        layout,
+        str(StoreID.ROOF_STORE),
+        "data",
+        overrides={str(SettingsPanelID.SWITCH_NORMALIZE): True, str(StoreID.ROOF_STORE): stale_store},
+        changed_id=f"{SettingsPanelID.SWITCH_NORMALIZE}.value",
+        input_id=str(SettingsPanelID.SWITCH_NORMALIZE),
+    )
+    restarted = create_app(config)
+    restored = restarted.server.test_client().get("/_dash-layout").get_json()
+    paraver = _component(restored, str(StoreID.ROOF_STORE))["data"]["paraver"]
+    assert paraver["ai_threshold"] is None
+    assert paraver["duration_threshold"] == pytest.approx(1e-3)
+    assert paraver["use_semantic_window"] is True
+    assert paraver["color_mode"] == "isa"
+    assert _component(restored, str(SettingsPanelID.SWITCH_NORMALIZE))["value"] is True
+    assert _component(restored, str(ExportPanelID.SWITCH_SEMANTIC_WINDOW))["value"] is True
+    assert _component(restored, str(ExportPanelID.RADIO_COLOR_MODE))["value"] == "isa"
 
 
 def test_carm_results_to_roofline_and_settings_via_dash_http(

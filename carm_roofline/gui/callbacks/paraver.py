@@ -11,6 +11,7 @@ from dash.exceptions import PreventUpdate
 from carm_roofline.gui.callbacks.state import CallbackState
 from carm_roofline.gui.colors import COLOR_MODE_PARAVER
 from carm_roofline.gui.components import AI_FILTER_LOG_MIN, DURATION_FILTER_LOG_MIN
+from carm_roofline.gui.config import GUISettings, gui_settings_path, load_gui_settings, save_gui_settings
 from carm_roofline.gui.data import RoofStore, roof_divisor, roof_to_filter
 from carm_roofline.gui.export import (
     ExportModeExporter,
@@ -43,6 +44,13 @@ def register_paraver_callbacks(app: dash.Dash, state: CallbackState) -> None:
     records = state.records
     paraver_data = state.paraver_data
     mode = state.mode
+
+    def _save_paraver_setting(field_name: str, value: object) -> None:
+        path = gui_settings_path()
+        persisted = load_gui_settings(path).to_dict()
+        persisted[f"paraver_{field_name}"] = value
+        save_gui_settings(path, GUISettings.from_dict(persisted))
+
     if mode.show_time_slider:
 
         @app.callback(
@@ -61,7 +69,7 @@ def register_paraver_callbacks(app: dash.Dash, state: CallbackState) -> None:
 
     # Export controls are available only in Paraver mode.
     if mode.has_export_tab:
-        # Threshold filters update the current session state.
+        # Threshold filters update the current session and saved settings.
         def _register_threshold_filter_callback(slider_id: str, field_name: str, log_min: float) -> None:
             @app.callback(
                 Output(StoreID.ROOF_STORE, "data", allow_duplicate=True),
@@ -77,6 +85,7 @@ def register_paraver_callbacks(app: dash.Dash, state: CallbackState) -> None:
                 # Leftmost slider position (log10 == log_min) means "off".
                 threshold: float | None = None if value is None or value <= log_min else 10.0**value
                 setattr(store.paraver_state, field_name, threshold)
+                _save_paraver_setting(field_name, threshold)
                 return store.to_dict()
 
         _register_threshold_filter_callback(ExportPanelID.SLIDER_AI_THRESHOLD, "ai_threshold", AI_FILTER_LOG_MIN)
@@ -93,9 +102,10 @@ def register_paraver_callbacks(app: dash.Dash, state: CallbackState) -> None:
         def _update_semantic_window(value: bool | None, store_data: dict[str, Any] | None) -> dict[str, Any]:
             store = RoofStore.from_dict(store_data or {})
             store.paraver_state.use_semantic_window = bool(value)
+            _save_paraver_setting("use_semantic_window", store.paraver_state.use_semantic_window)
             return store.to_dict()
 
-        # The color radio updates per-session state.
+        # The color radio updates the current session and saved settings.
         @app.callback(
             Output(StoreID.ROOF_STORE, "data", allow_duplicate=True),
             Input(ExportPanelID.RADIO_COLOR_MODE, "value"),
@@ -105,6 +115,7 @@ def register_paraver_callbacks(app: dash.Dash, state: CallbackState) -> None:
         def _update_color_mode(value: str | None, store_data: dict[str, Any] | None) -> dict[str, Any]:
             store = RoofStore.from_dict(store_data or {})
             store.paraver_state.color_mode = value or COLOR_MODE_PARAVER
+            _save_paraver_setting("color_mode", store.paraver_state.color_mode)
             return store.to_dict()
 
         # Exports are written next to the .prv trace (legacy os.path.dirname(prv_trace_path)).

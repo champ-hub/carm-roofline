@@ -133,6 +133,10 @@ class GUISettings:
     legend_font_size: int = 10
     legend_label_length: int = 32
     show_welcome_panel: bool = True
+    paraver_ai_threshold: float | None = 1e-5
+    paraver_duration_threshold: float | None = 1e-4
+    paraver_color_mode: str = "paraver"
+    paraver_use_semantic_window: bool = False
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)

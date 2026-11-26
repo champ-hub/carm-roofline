@@ -83,6 +83,10 @@ def create_app(config: GUIConfig) -> dash.Dash:
         fresh_store = RoofStore(roof_template=current_roof)
         fresh_store.roofs = []
         fresh_store.settings = saved
+        fresh_store.paraver_state.ai_threshold = saved.paraver_ai_threshold
+        fresh_store.paraver_state.duration_threshold = saved.paraver_duration_threshold
+        fresh_store.paraver_state.color_mode = saved.paraver_color_mode
+        fresh_store.paraver_state.use_semantic_window = saved.paraver_use_semantic_window
         if initial_window is not None:
             fresh_store.paraver_state.time_window = initial_window
         return build_layout(

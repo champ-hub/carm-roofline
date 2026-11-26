@@ -197,7 +197,7 @@ def roof_divisor(roof: RoofConfig, settings: GUISettings) -> int:
 
 @dataclass
 class ParaverState:
-    """Per-session paraver view state. Not persisted to gui-settings.json."""
+    """Paraver view state; the time window is specific to the current trace."""
 
     time_window: tuple[float, float] | None = None  # (lo, hi) seconds; None = full range
     ai_threshold: float | None = (
