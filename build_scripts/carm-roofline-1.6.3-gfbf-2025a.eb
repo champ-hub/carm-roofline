@@ -26,9 +26,6 @@ dependencies = [
     ('PAPI', '7.2.0'),
 ]
 
-# All dependencies are provided by modules or installed explicitly below.
-installopts = '--no-deps --no-build-isolation'
-
 exts_list = [
     ('rich-argparse', '1.8.0', {
         'checksums': ['679df3d832fa94ad6e4bdb07ded088cd7ea2dddc58ae9b2b46346a40b06cbc0c'],
