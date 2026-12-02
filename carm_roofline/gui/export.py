@@ -132,9 +132,8 @@ def _csv_content(
 
     time_s/duration_s are scaled back from seconds to the header's declared unit;
     rows are ordered by natural thread_id then time_s, ascending.
-    Every numeric cell — header vmin/vmax, time, duration, value — is formatted
-    with ``paraver.precision`` (the input window CSV's decimal places), so
-    Paraver re-imports the file exactly like its own round-trip exports.
+    Zero-valued rows are replaced with padding from zero to the trace end for
+    each thread. Numeric cells use the input window CSV's decimal places.
     """
     p = paraver.precision
     header = build_csv_metadata_line(
@@ -149,6 +148,23 @@ def _csv_content(
             "value": values,
         }
     )
+    trace_end = (out["time_s"] + out["duration_s"]).max()
+    out["value"] = out["value"].map(lambda v: f"{v:.{p.value}f}")
+    padded = []
+    for thread_id, group in out.groupby("thread_id", sort=False):
+        active = group.loc[group["value"].astype(float) != 0].sort_values("time_s", kind="stable")
+        previous_end = 0.0
+        rows = []
+        for item in active.itertuples(index=False):
+            row: Any = item
+            if row.time_s > previous_end:
+                rows.append((thread_id, previous_end, row.time_s - previous_end, f"{0:.{p.value}f}"))
+            rows.append((thread_id, row.time_s, row.duration_s, row.value))
+            previous_end = max(previous_end, row.time_s + row.duration_s)
+        if trace_end > previous_end:
+            rows.append((thread_id, previous_end, trace_end - previous_end, f"{0:.{p.value}f}"))
+        padded.extend(rows)
+    out = pd.DataFrame(padded, columns=["thread_id", "time_s", "duration_s", "value"])
     # Two stable sorts: time first, then natural thread key — primary thread_id,
     # secondary time_s, without sorting tuple-typed object columns.
     # Format AFTER sorting: the sort must stay numeric (formatted strings would
@@ -158,7 +174,7 @@ def _csv_content(
     out = out.drop(columns=["_key"])
     out["time_s"] = out["time_s"].map(lambda x: f"{x:.{p.time}f}")
     out["duration_s"] = out["duration_s"].map(lambda x: f"{x:.{p.duration}f}")
-    out["value"] = out["value"].map(lambda v: f"{v:.{p.value}f}")
+    out["value"] = out["value"].astype(str)
     return header + "\n" + out.to_csv(sep="\t", header=False, index=False)
 
 

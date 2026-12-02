@@ -493,7 +493,9 @@ def test_paraver_trace_to_gui_and_all_exports(
             load_percent,
         )
         for filename, value in zip(expected_rows_by_file, expected_values):
-            expected_rows_by_file[filename][(*key, f"{value:.{data.precision.value}f}")] += 1
+            formatted = f"{value:.{data.precision.value}f}"
+            if float(formatted) != 0:
+                expected_rows_by_file[filename][(*key, formatted)] += 1
 
     for filename, expected_rows in expected_rows_by_file.items():
         lines = (tmp_path / filename).read_text(encoding="utf-8").splitlines()
@@ -501,8 +503,7 @@ def test_paraver_trace_to_gui_and_all_exports(
         assert metadata[0].startswith("#") and len(metadata[0]) == 15
         assert metadata[1:5] == ["CSV", "RUNAPP", "trace.prv", "Microseconds"]
         rows = [tuple(line.split("\t")) for line in lines[1:]]
-        assert len(rows) == len(data.trace), "every output must retain the full trace despite plot filters"
-        assert Counter(rows) == expected_rows, f"{filename} must preserve each full-trace key/value association"
+        assert Counter(row for row in rows if float(row[3]) != 0) == expected_rows
 
     def exported_value(filename: str) -> float:
         rows = [
@@ -607,14 +608,13 @@ def test_paraver_trace_to_gui_and_all_exports(
             },
             button.value,
         )
-        expected = []
-        for line in baseline[filename]:
-            row = line.split("\t")
-            if tuple(row[:3]) not in selected_keys:
-                row[3] = f"{0:.{data.precision.value}f}"
-            expected.append(tuple(row))
+        expected = Counter(
+            tuple(row)
+            for line in baseline[filename]
+            if (row := line.split("\t")) and float(row[3]) != 0 and tuple(row[:3]) in selected_keys
+        )
         actual = [
             tuple(line.split("\t"))
             for line in (tmp_path / filename).read_text(encoding="utf-8").splitlines()[1:]
         ]
-        assert Counter(actual) == Counter(expected)
+        assert Counter(row for row in actual if float(row[3]) != 0) == expected

@@ -175,8 +175,7 @@ def register_paraver_callbacks(app: dash.Dash, state: CallbackState) -> None:
                 if paraver_data is None:
                     return "No paraver trace loaded."
                 store = RoofStore.from_dict(store_data or {})
-                # Exports cover the whole trace, not the filtered view (paraver
-                # needs every timestamp of the loaded window).
+                # Selection and semantic filtering need the full trace for padding.
                 trace = paraver_data.trace
                 if selected_data is not None:
                     selected = {

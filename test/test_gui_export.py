@@ -216,11 +216,7 @@ def test_metric_export_contract() -> None:
         r"#\d{14}:CSV:RUNAPP:/p/x\.prv:Microseconds:window_in_null_gradient_mode:0\.000000:0\.000000", lines[0]
     )
     rows = [ln for ln in lines[1:] if ln]
-    assert len(rows) == 2
-    assert all(len(r.split("\t")) == 4 for r in rows)
-    # Natural thread order first, then time; time/duration scaled to µs.
-    assert rows[0] == "2.1\t1000000.00\t100000.00\t0.00"
-    assert rows[1] == "10.0\t500000.00\t200000.00\t0.00"
+    assert rows == ["2.1\t0.00\t1100000.00\t0.00", "10.0\t0.00\t1100000.00\t0.00"]
 
 
 def test_performance_values_are_gflops() -> None:
@@ -230,11 +226,10 @@ def test_performance_values_are_gflops() -> None:
     paraver = _paraver_data(trace)
     perf_content = _by_name(export_performance(trace, paraver))[PERFORMANCE_FILENAME]
     perf_rows = [ln for ln in perf_content.split("\n")[1:] if ln]
-    assert perf_rows[0].split("\t")[3] == "16.00"  # thread 2.1 → 16 GFLOPS
-    assert perf_rows[1].split("\t")[3] == "32.00"  # thread 10.0 → 32 GFLOPS
+    assert [row.split("\t")[3] for row in perf_rows] == ["0.00", "16.00", "0.00", "32.00", "0.00"]
     ai_content = _by_name(export_ai(trace, paraver))[AI_FILENAME]
     ai_rows = [ln for ln in ai_content.split("\n")[1:] if ln]
-    assert ai_rows[0].split("\t")[3] == "2.00"
+    assert [row.split("\t")[3] for row in ai_rows] == ["0.00", "2.00", "0.00", "2.00", "0.00"]
 
 
 def test_export_uses_paraver_precision() -> None:
@@ -243,7 +238,7 @@ def test_export_uses_paraver_precision() -> None:
     paraver = _paraver_data(_metric_trace(), precision=CsvPrecision(time=3, duration=3, value=10, header=6))
     content = _by_name(export_performance(paraver.trace, paraver))[PERFORMANCE_FILENAME]
     rows = [ln for ln in content.split("\n")[1:] if ln]
-    assert rows[0] == "2.1\t1000000.000\t100000.000\t0.0000000160"
+    assert rows[1] == "2.1\t1000000.000\t100000.000\t0.0000000160"
 
 
 def test_empty_trace_returns_no_files() -> None:
@@ -269,9 +264,7 @@ def test_ldst_percent_export_contract() -> None:
     content = files[0].content
     assert content.split("\n")[0].endswith(":window_in_null_gradient_mode:0.010000:50.000000")
     rows = [ln for ln in content.split("\n")[1:] if ln]
-    assert len(rows) == 2
-    assert rows[0].split("\t")[3] == "0.01"  # thread 2.1, store-only → floored to 0.01
-    assert rows[1].split("\t")[3] == "50.00"  # thread 10.0, share 0.5 → 50%
+    assert [row.split("\t")[3] for row in rows] == ["0.00", "0.01", "0.00", "50.00", "0.00"]
 
 
 def test_ldst_percent_zero_rows() -> None:
@@ -367,17 +360,17 @@ def test_proximity_export() -> None:
     assert by_name["carm_rel_l1.csv"].split("\n")[0].endswith(":window_in_null_gradient_mode:0.000000:1.000000")
     l1_rows = [ln.split("\t") for ln in by_name["carm_rel_l1.csv"].split("\n")[1:] if ln]
     # ai=0 → 0.0; ai=1, perf=50 GFLOPS vs L1 roof 100 → 0.5; perf=0 → 0.0
-    assert [r[3] for r in l1_rows] == ["0.00", "0.50", "0.00"]
-    # L2 roof at ai=1 is 50 GFLOPS → ratio clamps to 1.0
+    assert [r[3] for r in l1_rows if r[3] != "0.00"] == ["0.50"]
+    # L2 roof at ai=1 is 50 GFLOPS → ratio clamps to 1.0.
     l2_rows = [ln.split("\t") for ln in by_name["carm_rel_l2.csv"].split("\n")[1:] if ln]
-    assert l2_rows[1][3] == "1.00"
+    assert [r[3] for r in l2_rows if r[3] != "0.00"] == ["1.00"]
     # Absent level skipped: without L1 only l2/l3/dram files are written.
     without_l1 = export_proximity(trace, paraver, _assembled_roofline_without_l1(), 1)
     assert {f.name for f in without_l1} == {"carm_rel_l2.csv", "carm_rel_l3.csv", "carm_rel_dram.csv"}
 
 
-def test_semantic_window_zeroes_values_in_all_exports_without_dropping_rows() -> None:
-    """All six export modes preserve rows while zeroing computed value for state 0."""
+def test_semantic_window_zeroes_values_in_all_exports() -> None:
+    """All six export modes pad values outside the semantic window."""
     trace = _metric_trace()
     trace["perf"] = [32e9, 16e9]
     trace["state_code"] = [0.0, 1.0]
@@ -396,9 +389,28 @@ def test_semantic_window_zeroes_values_in_all_exports_without_dropping_rows() ->
     assert len(csv_files) == 9
     for file in csv_files:
         rows = [line.split("\t") for line in file.content.splitlines()[1:]]
-        assert len(rows) == 2
-        assert rows[0][0] == "2.1" and float(rows[0][3]) > 0
-        assert rows[1][0] == "10.0" and float(rows[1][3]) == 0
+        assert [row[3] for row in rows if row[0] == "10.0"] == ["0.00"]
+        assert any(row[0] == "2.1" and float(row[3]) > 0 for row in rows)
+
+
+def test_padding_preserves_active_bursts_and_trace_extent() -> None:
+    trace = pd.DataFrame(
+        {
+            "thread_id": ["1.1", "1.1", "1.1", "1.1", "1.1", "2.1"],
+            "time_s": [0.0, 1.0, 3.0, 5.0, 8.0, 0.0],
+            "duration_s": [1.0, 2.0, 2.0, 2.0, 2.0, 4.0],
+            "ai": [0.0, 2.0, 0.0, 3.0, 0.0, 0.0],
+        }
+    )
+    content = _by_name(export_ai(trace, _paraver_data(trace)))[AI_FILENAME]
+    assert content.splitlines()[1:] == [
+        "1.1\t0.00\t1000000.00\t0.00",
+        "1.1\t1000000.00\t2000000.00\t2.00",
+        "1.1\t3000000.00\t2000000.00\t0.00",
+        "1.1\t5000000.00\t2000000.00\t3.00",
+        "1.1\t7000000.00\t3000000.00\t0.00",
+        "2.1\t0.00\t10000000.00\t0.00",
+    ]
 
 
 # ── Disk write-back ───────────────────────────────────────────────────────────
