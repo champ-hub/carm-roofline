@@ -13,12 +13,12 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from carm_roofline.core import Bandwidth, Bytes
-from carm_roofline.output_utils import debug
+from carm_roofline.output_utils import debug, warn
 
 from ..benchmark import MemoryBenchmark
 from ..generation import MemoryBenchmarkParams, MemoryLayoutMode
 from .base import ISABenchmarkSuite
-from .memory import resolve_memory_layout, validate_memory_layout_overrides
+from .memory import resolve_memory_layout, supports_memory, validate_memory_layout_overrides
 
 if TYPE_CHECKING:
     from carm_roofline.architecture.memory import CacheAwareThreadAffinity
@@ -127,16 +127,27 @@ class MemorySweepBenchmarkSuite(ISABenchmarkSuite):
             # Step 3 - Generate one benchmark per sweep point for each data_type.
             # ------------------------------------------------------------------
             for data_type in benchmark.data_type:
+                if not supports_memory(isa, data_type):
+                    continue
                 debug(
                     f"Generating memory sweep benchmarks for ISA '{isa.name}', "
                     f"data_type={data_type}, threads={thread_count}, "
                     f"n_points={NUM_SWEEP_POINTS}"
                 )
+                ratio = benchmark.ld_st_ratio[0]
+                minimum_size = isa.bytes_per_inst(data_type) * (ratio.loads + ratio.stores)
 
                 for i in range(NUM_SWEEP_POINTS):
                     t = i / (NUM_SWEEP_POINTS - 1) if NUM_SWEEP_POINTS > 1 else 0.0
                     size_bytes = math.exp(log_min + t * (log_max - log_min))
                     size_per_thread = Bytes(int(size_bytes))
+                    if size_per_thread.value < minimum_size:
+                        warn(
+                            f"Skipping memory sweep point {i} for ISA '{isa.name}', data type '{data_type.name}', "
+                            f"and {thread_count} thread(s): {size_per_thread} is smaller than "
+                            f"one load/store pattern ({Bytes(minimum_size)})"
+                        )
+                        continue
 
                     assigned_level_name: str = dram_level_name
                     assigned_affinity: CacheAwareThreadAffinity = dram_affinity
@@ -158,14 +169,16 @@ class MemorySweepBenchmarkSuite(ISABenchmarkSuite):
                     params = MemoryBenchmarkParams(
                         data_type=data_type,
                         thread_affinity=assigned_affinity.cpu_ids,
-                        load_store_ratio=benchmark.ld_st_ratio[0],
+                        load_store_ratio=ratio,
                         size_per_thread=size_per_thread,
                         memory_level_name=sweep_label,
                         layout_mode=mem_layout,
                     )
 
                     bench_spec = isa.generate_memory(params, context)
-                    working_set = size_per_thread * assigned_affinity.num_threads
+                    working_set = (
+                        bench_spec.read_array_size + bench_spec.write_array_size
+                    ) * assigned_affinity.num_threads
 
                     mem_bench = MemoryBenchmark(
                         params=params,

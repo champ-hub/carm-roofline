@@ -8,6 +8,7 @@ class DataType(Enum):
     i16 = "int16_t"
     i32 = "int32_t"
     i64 = "int64_t"
+    f16 = "_Float16"
     f32 = "float"
     f64 = "double"
     bf16 = "uint16_t"
@@ -31,6 +32,7 @@ class DataType(Enum):
             DataType.i16: 2,
             DataType.i32: 4,
             DataType.i64: 8,
+            DataType.f16: 2,
             DataType.f32: 4,
             DataType.f64: 8,
             DataType.bf16: 2,

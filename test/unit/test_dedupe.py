@@ -5,6 +5,7 @@ grouping/result-propagation helpers in carm_roofline.benchmark.interface.
 """
 
 from __future__ import annotations
+from dataclasses import replace
 
 import pytest
 
@@ -13,7 +14,7 @@ from carm_roofline.benchmark.benchmarking import LoadStoreRatio
 from carm_roofline.benchmark.generation import MemoryBenchmarkParams
 from carm_roofline.benchmark.interface import _group_duplicates, _propagate_results
 from carm_roofline.core import Bytes, DataType, Frequency, Seconds
-from carm_roofline.test_bench.builder import MicrobenchmarkFunctionSpec
+from carm_roofline.test_bench.builder import MicrobenchmarkFunctionSpec, RuntimeRequirement, render_microbenchmark_header
 
 
 def make_spec(
@@ -88,6 +89,18 @@ def test_measurement_key_differs_when_field_changes(variant_kwargs):
     variant = make_spec(**variant_kwargs)
 
     assert base.measurement_key() != variant.measurement_key()
+
+
+@pytest.mark.unit
+def test_distinct_runtime_requirements_survive_deduplication():
+    base = make_spec()
+    amx = replace(base, function_name="amx", runtime_requirements=frozenset({RuntimeRequirement.AMX_BASE}))
+    fp16 = replace(base, function_name="fp16", runtime_requirements=frozenset({RuntimeRequirement.AMX_FP16}))
+    benchmarks = [make_memory_benchmark(spec) for spec in (base, amx, fp16)]
+    groups = _group_duplicates({bench.name: bench for bench in benchmarks})
+    header = render_microbenchmark_header(group[0].spec for group in groups.values())
+    assert "#define CARM_BENCH_AMX_BASE 1" in header
+    assert "#define CARM_BENCH_AMX_FP16 1" in header
 
 
 @pytest.mark.unit

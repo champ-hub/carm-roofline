@@ -1,5 +1,11 @@
 // Detects x86 ISA features, printing JSON directly.
 
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
+#include "amx.h"
+
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -29,6 +35,13 @@ int main(void)
     // Detect and print ISAs
     printf("  \"isa\": [");
     printf("\"x86\""); // Base x86 ISA always present
+
+    if (carm_enable_amx(CARM_AMX_BF16_INT8)) {
+        printf(", \"x86_amx\"");
+    }
+    if (carm_enable_amx(CARM_AMX_FP16)) {
+        printf(", \"x86_amx_fp16\"");
+    }
 
     if (__builtin_cpu_supports("avx512f")) {
         printf(", \"x86_avx512\"");

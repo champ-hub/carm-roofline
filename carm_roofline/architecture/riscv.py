@@ -81,8 +81,8 @@ def _linux_hwprobe_has_v() -> bool | None:
 def _can_run_rvv(exec_iface: ExecutionInterface, source_path: Path, define: str) -> bool:
     """Compile and run a semantic RVV probe in the requested target environment.
 
-    Unsupported instruction dialects are expected during compiler probing, so compiler stderr is captured without 
-    warning. The executable is isolated from the caller, so unsupported instructions terminate only the probe process. 
+    Unsupported instruction dialects are expected during compiler probing, so compiler stderr is captured without
+    warning. The executable is isolated from the caller, so unsupported instructions terminate only the probe process.
     Successful compilation alone proves nothing about the target CPU or its OS-enabled vector state.
     """
     with tempfile.TemporaryDirectory() as temp_dir:

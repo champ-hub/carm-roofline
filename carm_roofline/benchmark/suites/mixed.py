@@ -6,9 +6,8 @@ from dataclasses import dataclass
 from math import exp, log
 from typing import TYPE_CHECKING
 
-from carm_roofline.benchmark.generation import MixedBenchmarkParams
 from carm_roofline.benchmark.generation.parameters import BenchParamError
-from carm_roofline.core import ArithmeticIntensity, Operations, UserError
+from carm_roofline.core import ArithmeticIntensity, Operations
 from carm_roofline.output_utils import warn
 
 from ..benchmark import MixedBenchmark
@@ -54,12 +53,12 @@ class MixedBenchmarkSuite(ISABenchmarkSuite):
                     continue
                 for point_index, requested_ai in enumerate(requested_ais):
                     try:
-                        arithmetic_count, pattern_repeats, achieved_ai = isa._select_mixed_instruction_counts(
-                            memory_params.data_type,
+                        params = isa.plan_mixed(
+                            memory_params,
                             operation,
-                            memory_params.load_store_ratio,
                             context.benchmarking.arith_mem_ratio,
                             requested_ai,
+                            point_index,
                         )
                     except BenchParamError as error:
                         warn(
@@ -67,21 +66,6 @@ class MixedBenchmarkSuite(ISABenchmarkSuite):
                             f"for ISA '{isa.name}': {error}"
                         )
                         continue
-                    params = MixedBenchmarkParams(
-                        data_type=memory_params.data_type,
-                        thread_affinity=memory_params.thread_affinity,
-                        load_store_ratio=memory_params.load_store_ratio,
-                        size_per_thread=memory_params.size_per_thread,
-                        memory_level_name=memory_params.memory_level_name,
-                        operation=operation,
-                        point_index=point_index,
-                        requested_arithmetic_intensity=requested_ai,
-                        num_arithmetic_instructions=arithmetic_count,
-                        memory_pattern_repeats=pattern_repeats,
-                        arith_mem_ratio=context.benchmarking.arith_mem_ratio,
-                        achieved_arithmetic_intensity=achieved_ai,
-                        layout_mode=memory_params.layout_mode,
-                    )
                     spec = isa.generate_mixed(params, context)
                     memory_events = (params.num_ld + params.num_st) * params.memory_pattern_repeats
                     blocks_per_thread = (spec.read_array_size + spec.write_array_size) / (
@@ -100,6 +84,4 @@ class MixedBenchmarkSuite(ISABenchmarkSuite):
                         cache_level=params.memory_level_name,
                     )
                     suite.add_benchmark(benchmark.name, benchmark)
-        if not suite.benchmarks:
-            raise UserError(f"No mixed benchmarks can be generated for ISA '{isa_name}'")
         return suite

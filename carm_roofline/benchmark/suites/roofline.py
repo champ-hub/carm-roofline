@@ -46,8 +46,13 @@ class RooflineBenchmarkSuite(ISABenchmarkSuite):
         # Generate memory benchmarks
         mem_suite = MemoryBenchmarkSuite.generate(context, isa_name)
 
-        # Create roofline suite and merge both
+        # A roofline requires arithmetic and memory support for at least one
+        # common data type, but retains all generated measurements.
+        arithmetic_types = {bench.params.data_type for bench in arith_suite.get_arithmetic_benchmarks().values()}
+        memory_types = {bench.params.data_type for bench in mem_suite.get_memory_benchmarks().values()}
         suite = cls(isa_name=isa_name)
+        if not arithmetic_types.intersection(memory_types):
+            return suite
         suite.merge(arith_suite)
         suite.merge(mem_suite)
 

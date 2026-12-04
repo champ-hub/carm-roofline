@@ -384,7 +384,10 @@ def _ensure_test_built(src: Path, ctx: TestContext, spec: ProbeSpec) -> str:
     digest = hashlib.sha256(cache_key.encode("utf-8")).hexdigest()[:16]
     test_bin = PROBE_BUILD_ROOT / ctx.family / (ctx.isa or "generic") / f"{src.stem}-{digest}"
     test_bin.parent.mkdir(parents=True, exist_ok=True)
-    src_mtime = src.stat().st_mtime
+    dependencies = [src]
+    if ctx.family == "x86" and src.name == "features.c":
+        dependencies.append(src.with_name("amx.h"))
+    src_mtime = max(path.stat().st_mtime for path in dependencies)
     if test_bin.exists() and test_bin.stat().st_mtime >= src_mtime:
         debug(f"Using cached architecture probe binary {test_bin}.")
         return str(test_bin)

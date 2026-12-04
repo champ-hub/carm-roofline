@@ -241,17 +241,26 @@ def test_build_mixed_schedule_appends_arithmetic_remainder() -> None:
     assert schedule == unit * 2 + [ArithmeticOperation.fma, ArithmeticOperation.fma]
 
 
-@pytest.mark.parametrize("requested_ai", [0.125, 2 / 3, 4.0])
-def test_select_mixed_instruction_counts_uses_one_sided_remainders(requested_ai: float) -> None:
-    """Mixed count selection preserves balanced units and one-sided remainders."""
-    isa = DummyISA()
-    arithmetic, patterns, achieved = isa._select_mixed_instruction_counts(
-        DataType.f32,
-        ArithmeticOperation.fma,
-        LoadStoreRatio(2, 1),
-        (2, 3),
-        ArithmeticIntensity(requested_ai),
+def _mixed_memory_params(size: int = 4096) -> MemoryBenchmarkParams:
+    return MemoryBenchmarkParams(
+        data_type=DataType.f32,
+        thread_affinity=[0],
+        load_store_ratio=LoadStoreRatio(2, 1),
+        size_per_thread=Bytes(size),
+        memory_level_name="L1",
     )
+
+
+@pytest.mark.parametrize("requested_ai", [0.125, 2 / 3, 4.0])
+def test_plan_mixed_uses_one_sided_remainders(requested_ai: float) -> None:
+    """Mixed planning preserves balanced units and one-sided remainders."""
+    isa = DummyISA()
+    params = isa.plan_mixed(
+        _mixed_memory_params(), ArithmeticOperation.fma, (2, 3), ArithmeticIntensity(requested_ai), 0
+    )
+    arithmetic = params.num_arithmetic_instructions
+    patterns = params.memory_pattern_repeats
+    achieved = params.achieved_arithmetic_intensity
     body_budget = min((isa.max_branch_insts - 7) // 2, isa.instruction_limit // 2)
     assert arithmetic > 0
     assert patterns > 0
@@ -261,13 +270,30 @@ def test_select_mixed_instruction_counts_uses_one_sided_remainders(requested_ai:
     assert arithmetic == balanced_units * 2 or patterns == balanced_units
 
 
-def test_select_mixed_instruction_counts_prefers_maximum_balanced_units() -> None:
+def test_plan_mixed_prefers_maximum_balanced_units() -> None:
     """An exact balanced AI tie selects the largest balanced block."""
-    arithmetic, patterns, _ = DummyISA()._select_mixed_instruction_counts(
-        DataType.f32,
-        ArithmeticOperation.fma,
-        LoadStoreRatio(2, 1),
-        (2, 3),
-        ArithmeticIntensity(1 / 3),
+    params = DummyISA().plan_mixed(
+        _mixed_memory_params(), ArithmeticOperation.fma, (2, 3), ArithmeticIntensity(1 / 3), 0
     )
+    arithmetic = params.num_arithmetic_instructions
+    patterns = params.memory_pattern_repeats
     assert (arithmetic, patterns) == (6, 3)
+
+
+@pytest.mark.parametrize(("size", "max_patterns"), [(12, 1), (23, 1), (24, 2)])
+@pytest.mark.parametrize("requested_ai", [0.01, 4.0])
+def test_plan_mixed_fits_working_set(size: int, max_patterns: int, requested_ai: float) -> None:
+    params = DummyISA().plan_mixed(
+        _mixed_memory_params(size), ArithmeticOperation.fma, (2, 3), ArithmeticIntensity(requested_ai), 0
+    )
+    assert 1 <= params.memory_pattern_repeats <= max_patterns
+    assert params.memory_pattern_repeats * 12 <= size
+    if requested_ai == 0.01:
+        assert params.memory_pattern_repeats == max_patterns
+
+
+def test_plan_mixed_rejects_working_set_smaller_than_one_pattern() -> None:
+    with pytest.raises(BenchParamError, match="cannot generate mixed benchmark"):
+        DummyISA().plan_mixed(
+            _mixed_memory_params(11), ArithmeticOperation.fma, (2, 3), ArithmeticIntensity(0.01), 0
+        )

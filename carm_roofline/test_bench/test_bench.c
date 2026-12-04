@@ -14,6 +14,10 @@
 #include <sys/resource.h>
 #include <time.h>
 
+#if defined(CARM_BENCH_AMX_BASE) || defined(CARM_BENCH_AMX_FP16)
+#include "../architecture/tests/x86/amx.h"
+#endif
+
 #define CARM_BENCH_DATA_ALIGNMENT 4096UL
 static size_t g_thread_stride_gap = 16 * 1024;
 
@@ -386,6 +390,20 @@ static inline void update_max_combined_stride(size_t *max_total_size, const benc
 int main(int argc, char *argv[])
 {
     parse_harness_args(argc, argv);
+
+#if defined(CARM_BENCH_AMX_BASE) || defined(CARM_BENCH_AMX_FP16)
+    unsigned int amx_features = 0;
+#if defined(CARM_BENCH_AMX_BASE)
+    amx_features |= CARM_AMX_BF16_INT8;
+#endif
+#if defined(CARM_BENCH_AMX_FP16)
+    amx_features |= CARM_AMX_FP16;
+#endif
+    if (!carm_enable_amx(amx_features)) {
+        fprintf(stderr, "ERROR: AMX hardware features or Linux tile-state permission are unavailable\n");
+        return 1;
+    }
+#endif
 
     // Compute maximum combined (read+write+gap) allocation across benchmarks.
     size_t max_combined_total = 0;

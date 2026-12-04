@@ -19,10 +19,11 @@ import sys
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from carm_roofline.core import Bandwidth, Bytes, Frequency, Seconds
+from carm_roofline.core import Bandwidth, Bytes, Frequency, Operations, Seconds
 
 if TYPE_CHECKING:
     from carm_roofline.benchmark import BaseBenchmark
@@ -49,6 +50,11 @@ ARITHMETIC_FALLBACK_PER_RUN: Seconds = Seconds(0.1)  # 100 ms/run — matches ca
 CALIBRATION_RESERVE_RUNS: int = 10
 
 
+class RuntimeRequirement(Enum):
+    AMX_BASE = "CARM_BENCH_AMX_BASE"
+    AMX_FP16 = "CARM_BENCH_AMX_FP16"
+
+
 @dataclass
 class MicrobenchmarkFunctionSpec:
     """Represents a generated microbenchmark function and its metadata.
@@ -64,6 +70,8 @@ class MicrobenchmarkFunctionSpec:
     frequency: Frequency  # ISA peak/turbo frequency (used for IPC computation)
     thread_affinity: list[int]  # Specific CPU IDs to run the benchmark on
     nominal_frequency: Frequency | None = None  # TSC base frequency for timing on x86 (None → use frequency)
+    arithmetic_ops: Operations | None = None  # Operations performed per repetition, for arithmetic benchmarks
+    runtime_requirements: frozenset[RuntimeRequirement] = frozenset()
 
     @property
     def num_threads(self) -> int:
@@ -87,6 +95,7 @@ class MicrobenchmarkFunctionSpec:
             tuple(self.thread_affinity),
             self.frequency.value,
             None if self.nominal_frequency is None else self.nominal_frequency.value,
+            self.runtime_requirements,
         )
 
 
@@ -119,6 +128,10 @@ def render_microbenchmark_header(
         raise ValueError("At least one microbenchmark function is required to render the header")
 
     _validate_specs(fn_list)
+    requirements = frozenset(requirement for fn in fn_list for requirement in fn.runtime_requirements)
+    requirement_defines = "\n".join(
+        f"#define {requirement.value} 1" for requirement in sorted(requirements, key=lambda r: r.value)
+    )
 
     # Each function's body is the complete function definition, just concatenate them
     functions_code = "\n\n".join(fn.body.rstrip() for fn in fn_list)
@@ -166,6 +179,7 @@ def render_microbenchmark_header(
         f"#define {include_guard}\n\n"
         '#include "test_bench.h"\n\n'
         "/* This file is auto-generated. Do not edit manually. */\n\n"
+        f"{requirement_defines}\n\n"
         f"{functions_code}\n\n"
         f"{metadata_code}\n\n"
         f"{wrapper_code}\n\n"

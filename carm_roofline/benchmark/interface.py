@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn, TimeRemainingColumn
 
+from carm_roofline.core import UserError
 from carm_roofline.output_utils import Verbosity, debug, detail, get_console, warn
 from carm_roofline.test_bench.builder import (
     MicrobenchmarkFunctionSpec,
@@ -156,8 +157,23 @@ def run_full_benchmark(
         isa_name = isa_class.name
         debug(f"Generating benchmarks for {isa_name}...")
         suite = generate_microbenchmarks(context, isa_name)
+        if not suite.benchmarks:
+            supported = "; ".join(
+                f"{data_type.name}: {', '.join(sorted(operation.name for operation in operations))}"
+                for data_type, operations in isa_class.bench_instructions.formats.items()
+                if operations
+            )
+            warn(
+                f"Skipping ISA '{isa_name}': no requested data type and instruction combination is available. "
+                f"Supported operations by data type: {supported or 'none'}. "
+                "Choose a supported --data-type and arithmetic --instruction."
+            )
+            continue
         isa_suites[isa_name] = suite
         debug(f"  Generated {len(suite.benchmarks)} benchmark(s)")
+
+    if not isa_suites:
+        raise UserError("No benchmarks can be generated for the requested ISAs, data types, and instructions")
 
     total_benchmarks = sum(len(suite.benchmarks) for suite in isa_suites.values())
     detail(f"Generated {total_benchmarks} benchmark(s) across {len(isa_suites)} ISA(s)")

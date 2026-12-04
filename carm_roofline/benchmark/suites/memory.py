@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from itertools import product
 from typing import TYPE_CHECKING
 
-from carm_roofline.core import AutoMemoryLayout, Bytes, MemoryOperation, UserError
+from carm_roofline.core import AutoMemoryLayout, Bytes, DataType, MemoryOperation, UserError
 from carm_roofline.output_utils import debug, warn
 
 from ..benchmark import MemoryBenchmark
@@ -46,6 +46,18 @@ def resolve_memory_layout(context: CARMContext, level_index: int, automatic: Mem
     return automatic if isinstance(configured, AutoMemoryLayout) else configured
 
 
+def supports_memory(isa: BaseISA, data_type: DataType) -> bool:
+    """Check the load and store formats required by memory code generation."""
+    available = isa.bench_instructions.available_operations(data_type)
+    if {MemoryOperation.ld, MemoryOperation.st}.issubset(available):
+        return True
+    warn(
+        f"Skipping memory benchmarks for data type '{data_type.name}' on ISA '{isa.name}': "
+        "no required load/store instructions available"
+    )
+    return False
+
+
 def iter_memory_benchmark_params(context: CARMContext, isa: BaseISA) -> Iterator[MemoryBenchmarkParams]:
     """Yield memory benchmark parameters with the shared memory sizing policy."""
     benchmark = context.benchmarking
@@ -60,31 +72,9 @@ def iter_memory_benchmark_params(context: CARMContext, isa: BaseISA) -> Iterator
     final_selected_position = selected_positions[-1] if selected_positions else None
 
     for data_type in benchmark.data_type:
-        available_operations = isa.bench_instructions.available_operations(data_type)
-        required_operations = {
-            operation
-            for operation, count in ((MemoryOperation.ld, ratio.loads) for ratio in benchmark.ld_st_ratio)
-            if count
-        } | {
-            operation
-            for operation, count in ((MemoryOperation.st, ratio.stores) for ratio in benchmark.ld_st_ratio)
-            if count
-        }
-        if not required_operations.issubset(available_operations):
-            warn(
-                f"Skipping memory benchmarks for data type '{data_type.name}' on ISA '{isa.name}': "
-                f"no required load/store instructions available"
-            )
+        if not supports_memory(isa, data_type):
             continue
         for thread_count, ratio in product(benchmark.threads, benchmark.ld_st_ratio):
-            if (ratio.loads and MemoryOperation.ld not in available_operations) or (
-                ratio.stores and MemoryOperation.st not in available_operations
-            ):
-                warn(
-                    f"Skipping memory benchmark for data type '{data_type.name}' on ISA '{isa.name}': "
-                    f"load/store ratio {ratio} is not supported"
-                )
-                continue
             previous_size_per_thread: Bytes | None = None
             user_sizes: Iterator[Bytes | None] | None = (
                 iter(benchmark.mem_test_sizes) if benchmark.mem_test_sizes else None
@@ -155,7 +145,6 @@ class MemoryBenchmarkSuite(ISABenchmarkSuite):
         Raises:
             ValueError: Unsupported data type or unknown ISA name.
         """
-        benchmark = context.benchmarking
         architecture = context.architecture
 
         # Find ISA class by name
@@ -195,11 +184,6 @@ class MemoryBenchmarkSuite(ISABenchmarkSuite):
             )
             suite.add_benchmark(mem_bench.name, mem_bench)
 
-        if not suite.benchmarks:
-            raise UserError(
-                f"No memory benchmarks can be generated for ISA '{isa_name}' with data type(s) "
-                f"{[dt.name for dt in benchmark.data_type]}"
-            )
         return suite
 
     def get_benchmarks_by_cache_level(self) -> dict[str, list[MemoryBenchmark]]:

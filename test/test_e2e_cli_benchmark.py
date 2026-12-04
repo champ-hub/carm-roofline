@@ -6,6 +6,7 @@ import json
 import shutil
 import tempfile
 from collections.abc import Callable, Iterable
+from dataclasses import replace
 from pathlib import Path
 
 from PIL import Image
@@ -20,7 +21,7 @@ from carm_roofline.architecture.detect import DetectedArchitecture
 from carm_roofline.architecture.memory import SimpleMemoryTopology
 from carm_roofline.carm import main
 from carm_roofline.core import Bytes, Frequency
-from carm_roofline.test_bench.builder import MicrobenchmarkFunctionSpec
+from carm_roofline.test_bench.builder import MicrobenchmarkFunctionSpec, render_microbenchmark_header
 
 pytestmark = pytest.mark.e2e
 
@@ -151,6 +152,198 @@ def test_cli_benchmark_runs_generated_matrix_and_roundtrips_results(
     measurements = [event for event in progress_events if event.get("event") == "measurement"]
     assert measurements == [{"event": "measurement", "completed": 4, "total": 4}]
     assert progress_events[-1] == {"event": "complete"}
+
+@pytest.mark.parametrize(
+    ("data_type", "requested", "instruction", "count", "operations"),
+    [
+        ("bf16", 32768, "tdpbf16ps", 32, 524288),
+        ("i8", 32768, "tdpbssd", 32, 1048576),
+        ("bf16", 600000, "tdpbf16ps", 36, 589824),
+    ],
+)
+def test_cli_amx_arithmetic_counts_generated_work(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, data_type: str, requested: int,
+    instruction: str, count: int, operations: int,
+) -> None:
+    monkeypatch.setattr(architecture_module, "detect_for_isa", lambda _isa, threads: _detected_architecture())
+    def check_header(context: object, output_path: Path, include_dirs: Iterable[Path] | None = None) -> Path:
+        assert include_dirs is not None
+        header = (next(iter(include_dirs)) / "microbenchmarks.h").read_text(encoding="utf-8")
+        assert header.count(instruction) == count
+        return _fake_compile(context, output_path, include_dirs)
+
+    monkeypatch.setattr(benchmark_interface, "compile_test_bench", check_header)
+    monkeypatch.setattr(benchmark_interface, "run_microbenchmarks", _fake_measure)
+    assert main([
+        "benchmark", "--isa", "x86_amx", "--test", "arithmetic", "--data-type", data_type,
+        "--instruction", "fma", "--num-ops", str(requested), "--frequency", "2GHz",
+        "--name", "arithmetic", "--output-dir", str(tmp_path), "--output-fmt", "jsonl",
+    ]) == 0
+    records = [json.loads(line) for line in (tmp_path / "arithmetic" / "benchmarks.jsonl").read_text().splitlines()]
+    assert records[0]["num_ops"] == operations
+    assert records[0]["performance_gops"] == pytest.approx(operations * 100 / 0.0025 / 1e9)
+
+
+@pytest.mark.parametrize("test_type", ["arithmetic", "memory", "roofline", "mixed", "memory_sweep"])
+def test_cli_skips_incompatible_isa_and_generates_supported_results(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, test_type: str
+) -> None:
+    monkeypatch.setattr(architecture_module, "detect_for_isa", lambda _isa, threads: _detected_architecture())
+    monkeypatch.setattr(benchmark_interface, "compile_test_bench", _fake_compile)
+    monkeypatch.setattr(benchmark_interface, "run_microbenchmarks", _fake_measure)
+    monkeypatch.setattr("carm_roofline.benchmark.suites.memory_sweep.NUM_SWEEP_POINTS", 2)
+
+    assert main(
+        [
+            "benchmark", "--isa", "x86_amx", "x86_avx512", "--test", test_type,
+            "--data-type", "f32", "--instruction", "fma", "--mem-target", "L1",
+            "--ai-range", "4", "4", "--ai-points", "1",
+            "--frequency", "2GHz", "--name", "compatibility",
+            "--output-dir", str(tmp_path), "--output-fmt", "jsonl",
+        ]
+    ) == 0
+    records = [
+        json.loads(line)
+        for line in (tmp_path / "compatibility" / "benchmarks.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert records
+    assert {record["isa"] for record in records} == {"x86_avx512"}
+
+
+@pytest.mark.parametrize("test_type", ["arithmetic", "memory", "roofline", "mixed", "memory_sweep"])
+def test_cli_reports_when_no_isa_supports_request(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, test_type: str
+) -> None:
+    monkeypatch.setattr(architecture_module, "detect_for_isa", lambda _isa, threads: _detected_architecture())
+    error_output = io.StringIO()
+    monkeypatch.setattr(output_utils, "_console_err", Console(file=error_output, width=160, theme=output_utils._theme))
+    monkeypatch.setattr("carm_roofline.benchmark.suites.memory_sweep.NUM_SWEEP_POINTS", 2)
+    assert main(
+        [
+            "benchmark", "--isa", "x86_amx", "--test", test_type, "--data-type", "f32",
+            "--instruction", "fma", "--mem-target", "L1", "--frequency", "2GHz",
+            "--output-dir", str(tmp_path), "--output-fmt", "jsonl",
+        ]
+    ) == 1
+    assert "No benchmarks can be generated" in error_output.getvalue()
+    assert "bf16: fma, ld, st" in error_output.getvalue()
+    assert "i8: fma, ld, st" in error_output.getvalue()
+    assert "--data-type" in error_output.getvalue()
+    assert "--instruction" in error_output.getvalue()
+
+
+def test_cli_default_amx_request_reports_supported_options(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(architecture_module, "detect_for_isa", lambda _isa, threads: _detected_architecture())
+    error_output = io.StringIO()
+    monkeypatch.setattr(output_utils, "_console_err", Console(file=error_output, width=160, theme=output_utils._theme))
+    assert main(["benchmark", "--isa", "x86_amx"]) == 1
+    message = error_output.getvalue()
+    assert "bf16: fma, ld, st" in message
+    assert "i8: fma, ld, st" in message
+    assert "--data-type" in message
+    assert "--instruction" in message
+
+
+@pytest.mark.parametrize(
+    ("isa", "data_type", "expected", "absent"),
+    [
+        ("x86_amx", "bf16", "CARM_BENCH_AMX_BASE", "CARM_BENCH_AMX_FP16"),
+        ("x86_amx_fp16", "f16", "CARM_BENCH_AMX_FP16", "CARM_BENCH_AMX_BASE"),
+    ],
+)
+@pytest.mark.parametrize("test_type", ["arithmetic", "memory", "mixed"])
+def test_cli_amx_runtime_requirements_follow_generated_specs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, isa: str, data_type: str, expected: str, absent: str, test_type: str
+) -> None:
+    monkeypatch.setattr(architecture_module, "detect_for_isa", lambda _isa, threads: _detected_architecture())
+    monkeypatch.setattr(benchmark_interface, "compile_test_bench", _fake_compile)
+
+    def measure(context, binary_path, specs, on_benchmarks_complete=None):
+        specs = list(specs)
+        renamed = [replace(spec, function_name=f"renamed_{index}") for index, spec in enumerate(specs)]
+        header = render_microbenchmark_header(renamed)
+        assert f"#define {expected} 1" in header
+        assert f"#define {absent} 1" not in header
+        return _fake_measure(context, binary_path, specs, on_benchmarks_complete)
+
+    monkeypatch.setattr(benchmark_interface, "run_microbenchmarks", measure)
+    assert main([
+        "benchmark", "--isa", isa, "--test", test_type, "--data-type", data_type,
+        "--instruction", "fma", "--mem-target", "L1", "--frequency", "2GHz",
+        "--ai-range", "4", "4", "--ai-points", "1",
+        "--name", "requirements", "--output-dir", str(tmp_path), "--output-fmt", "jsonl",
+    ]) == 0
+
+
+@pytest.mark.parametrize(("ratio", "first_size"), [("2:1", 3072), ("4:1", None)])
+def test_cli_amx_sweep_uses_actual_size_and_skips_small_points(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, ratio: str, first_size: int | None
+) -> None:
+    monkeypatch.setattr(architecture_module, "detect_for_isa", lambda _isa, threads: _detected_architecture())
+    monkeypatch.setattr(benchmark_interface, "compile_test_bench", _fake_compile)
+    monkeypatch.setattr(benchmark_interface, "run_microbenchmarks", _fake_measure)
+    monkeypatch.setattr("carm_roofline.benchmark.suites.memory_sweep.NUM_SWEEP_POINTS", 2)
+    warnings: list[str] = []
+    monkeypatch.setattr("carm_roofline.benchmark.suites.memory_sweep.warn", warnings.append)
+    assert main([
+        "benchmark", "--isa", "x86_amx", "x86_avx512", "--test", "memory_sweep",
+        "--data-type", "bf16", "f32", "--ld-st-ratio", ratio, "--frequency", "2GHz",
+        "--name", "sweep-sizes", "--output-dir", str(tmp_path), "--output-fmt", "jsonl",
+    ]) == 0
+    records = [
+        json.loads(line)
+        for line in (tmp_path / "sweep-sizes" / "benchmarks.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    amx = [record for record in records if record["isa"] == "x86_amx"]
+    assert any(record["isa"] == "x86_avx512" for record in records)
+    if first_size is None:
+        assert len(amx) == 1
+        assert any("Skipping memory sweep point 0" in warning for warning in warnings)
+    else:
+        assert len(amx) == 2
+        assert amx[0]["working_set_bytes"] == first_size
+        assert amx[0]["bandwidth_gbps"] == pytest.approx(first_size * 100 / 0.0025 / 1e9)
+
+
+def test_cli_memory_sweep_skips_unsupported_data_types(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(architecture_module, "detect_for_isa", lambda _isa, threads: _detected_architecture())
+    monkeypatch.setattr(benchmark_interface, "compile_test_bench", _fake_compile)
+    monkeypatch.setattr(benchmark_interface, "run_microbenchmarks", _fake_measure)
+    monkeypatch.setattr("carm_roofline.benchmark.suites.memory_sweep.NUM_SWEEP_POINTS", 2)
+    assert main(
+        [
+            "benchmark", "--isa", "x86_amx", "--test", "memory_sweep", "--data-type", "f32", "bf16",
+            "--frequency", "2GHz", "--name", "sweep", "--output-dir", str(tmp_path), "--output-fmt", "jsonl",
+        ]
+    ) == 0
+    records = [json.loads(line) for line in (tmp_path / "sweep" / "benchmarks.jsonl").read_text().splitlines()]
+    assert records
+    assert {record["data_type"] for record in records} == {"bf16"}
+
+
+
+def test_cli_mixed_skips_working_set_smaller_than_one_pattern(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(architecture_module, "detect_for_isa", lambda _isa, threads: _detected_architecture())
+    monkeypatch.setattr(benchmark_interface, "compile_test_bench", _fake_compile)
+    monkeypatch.setattr(benchmark_interface, "run_microbenchmarks", _fake_measure)
+    warnings: list[str] = []
+    monkeypatch.setattr("carm_roofline.benchmark.suites.mixed.warn", warnings.append)
+    assert main([
+        "benchmark", "--isa", "x86_amx", "--test", "mixed", "--data-type", "bf16",
+        "--instruction", "fma", "--mem-target", "L1", "L2", "--mem-test-sizes", "1KiB", "6KiB",
+        "--ai-range", "1", "1", "--ai-points", "1", "--frequency", "2GHz",
+        "--name", "mixed-sizes", "--output-dir", str(tmp_path), "--output-fmt", "jsonl",
+    ]) == 0
+    records = [
+        json.loads(line)
+        for line in (tmp_path / "mixed-sizes" / "benchmarks.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert {record["memory_level_name"] for record in records} == {"L2"}
+    assert any("Skipping mixed operation" in warning and "cannot generate mixed benchmark" in warning for warning in warnings)
 
 
 def test_cli_memory_benchmark_uses_topology_and_computes_bandwidth(

@@ -35,6 +35,7 @@ from carm_roofline.isa import (
     X86Scalar,
 )
 from carm_roofline.benchmark.generation import MemoryLayoutMode
+from carm_roofline.benchmark.generation.code_gen import TypedInstructions
 from carm_roofline.isa import BaseISA
 from carm_roofline.benchmark.generation.parameters import (
     ArithmeticBenchmarkParams,
@@ -46,7 +47,8 @@ from carm_roofline.test_bench.builder import MicrobenchmarkFunctionSpec
 from carm_roofline.core import ArithmeticIntensity, ArithmeticOperation, Bytes, DataType, Operation, Operations
 from carm_roofline.benchmark.suites.arithmetic import ArithmeticBenchmarkSuite
 from carm_roofline.benchmark.suites.memory import MemoryBenchmarkSuite
-from carm_roofline.core import MemoryOperation, UserError
+from carm_roofline.benchmark.suites.roofline import RooflineBenchmarkSuite
+from carm_roofline.core import MemoryOperation
 
 
 class TestISACodegen:
@@ -1184,8 +1186,8 @@ class TestIntegerCodegen:
         assert any("add" in name and "i32" in name for name in names)
         assert all("fma" not in name for name in names)
 
-    def test_arithmetic_suite_raises_when_nothing_available(self, monkeypatch, mock_context):
-        """Test that a fully-unavailable arithmetic suite raises UserError."""
+    def test_arithmetic_suite_returns_empty_when_nothing_available(self, monkeypatch, mock_context):
+        """A suite with no supported arithmetic combinations is empty."""
         mock_context.architecture.isa = [X86AVX]
         mock_context.benchmarking = SimpleNamespace(
             data_type=[DataType.i32],
@@ -1194,8 +1196,7 @@ class TestIntegerCodegen:
             num_ops=Operations(16),
         )
 
-        with pytest.raises(UserError):
-            ArithmeticBenchmarkSuite.generate(mock_context, "x86_avx")
+        assert not ArithmeticBenchmarkSuite.generate(mock_context, "x86_avx").benchmarks
 
     def test_memory_suite_skips_unavailable_dtype(self, monkeypatch, mock_context):
         """Test that the memory suite skips data types without load/store instructions."""
@@ -1215,6 +1216,30 @@ class TestIntegerCodegen:
         assert len(names) > 0
         assert all("f32" in name for name in names)
         assert all("i32" not in name for name in names)
+
+    def test_roofline_requires_arithmetic_and_memory_for_a_common_data_type(self, monkeypatch, mock_context):
+        instructions = TypedInstructions(
+            {
+                DataType.f32: {ArithmeticOperation.add: "vaddps {}, {}, {}"},
+                DataType.i32: {
+                    MemoryOperation.ld: "vmovaps {off}({ptr}), {reg}",
+                    MemoryOperation.st: "vmovaps {reg}, {off}({ptr})",
+                },
+            }
+        )
+        monkeypatch.setattr(X86AVX512, "bench_instructions", instructions)
+        mock_context.architecture.isa = [X86AVX512]
+        mock_context.benchmarking = SimpleNamespace(
+            data_type=[DataType.f32, DataType.i32],
+            instructions={ArithmeticOperation.add},
+            threads=[1],
+            num_ops=Operations(128),
+            ld_st_ratio=[LoadStoreRatio(1, 1)],
+            mem_target=["L1"],
+            mem_test_sizes=None,
+            mem_layouts=None,
+        )
+        assert not RooflineBenchmarkSuite.generate(mock_context, "x86_avx512").benchmarks
 
 
 if __name__ == "__main__":

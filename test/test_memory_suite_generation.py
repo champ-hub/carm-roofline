@@ -96,6 +96,9 @@ class _DummyISA:
     def from_architecture(cls, architecture):
         return cls()
 
+    def bytes_per_inst(self, data_type):
+        return data_type.bytes()
+
     def generate_memory(self, params, context):
         return MicrobenchmarkFunctionSpec(
             function_name=f"mem_{params.memory_level_name.lower()}_{params.size_per_thread.value}",

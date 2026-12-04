@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from itertools import product
 from typing import TYPE_CHECKING
 
-from carm_roofline.core import UserError
 from carm_roofline.output_utils import warn
 
 from ..benchmark import ArithmeticBenchmark
@@ -77,15 +76,11 @@ class ArithmeticBenchmarkSuite(ISABenchmarkSuite):
                     num_ops=benchmark.num_ops,
                 )
                 spec = isa.generate_arithmetic(params, context)
+                assert spec.arithmetic_ops is not None
+                params.num_ops = spec.arithmetic_ops
 
                 # Add to ISA suite using the benchmark's authoritative name
                 arith_benchmark = ArithmeticBenchmark(params=params, spec=spec)
                 suite.add_benchmark(arith_benchmark.name, arith_benchmark)
 
-        if not suite.benchmarks:
-            raise UserError(
-                f"No arithmetic benchmarks can be generated for ISA '{isa_name}' with data type(s) "
-                f"{[dt.name for dt in benchmark.data_type]}: none of the requested instructions "
-                "is available for any of them"
-            )
         return suite

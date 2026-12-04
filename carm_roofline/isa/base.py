@@ -14,8 +14,9 @@ from carm_roofline.benchmark.generation.parameters import (
     MemoryLayoutMode,
     MixedBenchmarkParams,
 )
-from carm_roofline.core import ArithmeticIntensity, ArithmeticOperation, Bytes, DataType, MemoryOperation
+from carm_roofline.core import ArithmeticIntensity, ArithmeticOperation, Bytes, DataType, MemoryOperation, Operations
 from carm_roofline.output_utils import debug
+from carm_roofline.test_bench.builder import RuntimeRequirement
 
 if TYPE_CHECKING:
     from carm_roofline.architecture import Architecture
@@ -121,6 +122,9 @@ class BaseISA:
     # Fits in a Gracemont uop cache (512 entries)
     instruction_limit: int = 512
     "Maximum number of instructions in a benchmark (inner + outer loops combined)"
+    minimum_arithmetic_instructions: int = 1
+    "Minimum unrolled arithmetic work per repetition."
+    runtime_requirements: frozenset[RuntimeRequirement] = frozenset()
 
     # Registry of concrete ISA implementations, populated via __init_subclass__
 
@@ -211,6 +215,14 @@ class BaseISA:
     def setup_assembly(self, data_type: DataType) -> list[str]:
         "Returns the assembly instructions that are run prior to the benchmark, e.g. RVV's vsetvli instruction"
         return []
+
+    def cleanup_assembly(self, data_type: DataType) -> list[str]:
+        "Return assembly instructions to execute after the benchmark loop."
+        return []
+
+    def memory_registers(self, data_type: DataType, mixed: bool) -> CyclicRegisterSet:
+        "Return the registers used by memory instructions."
+        return self.bench_registers[data_type]
 
     def implicit_clobbers(self, data_type: DataType) -> list[str]:
         "Registers written implicitly by benchmark instructions (e.g. idiv's dividend regs); must be declared clobbers"
@@ -430,6 +442,7 @@ class BaseISA:
         read_pointer = hregs.pointer
         write_pointer = read_pointer if single_layout else hregs.write_pointer
         offset_indices = dict.fromkeys((read_pointer, write_pointer), 0)
+        memory_registers = self.memory_registers(params.data_type, event_schedule is not None)
         instructions: list[str] = []
 
         for _ in range(repeats):
@@ -449,7 +462,7 @@ class BaseISA:
                 offset_index = offset_indices[pointer]
                 instructions.append(
                     instruction_format.fmt(
-                        bench_registers,
+                        memory_registers,
                         pointer,
                         offset=offset_index * offset_increment,
                     )
@@ -482,24 +495,24 @@ class BaseISA:
         """Return the number of operations per arithmetic instruction."""
         return op.ops()
 
-    def _select_mixed_instruction_counts(
+    def plan_mixed(
         self,
-        data_type: DataType,
+        memory_params: MemoryBenchmarkParams,
         operation: ArithmeticOperation,
-        load_store_ratio: Any,
         arith_mem_ratio: tuple[int, int],
         requested_ai: ArithmeticIntensity,
-    ) -> tuple[int, int, ArithmeticIntensity]:
-        """Select a port-balanced mixed block near the requested AI."""
-        memory_instructions = load_store_ratio.loads + load_store_ratio.stores
-        if memory_instructions < 1:
-            raise BenchParamError("Mixed benchmark requires at least one memory instruction")
+        point_index: int,
+    ) -> MixedBenchmarkParams:
+        """Plan a port-balanced mixed block that fits the requested working set."""
+        data_type = memory_params.data_type
+        memory_instructions = memory_params.num_ld + memory_params.num_st
         arithmetic_ratio, memory_ratio = arith_mem_ratio
         if arithmetic_ratio < 1 or memory_ratio < 1:
             raise BenchParamError("Mixed benchmark requires a positive arithmetic-memory ratio")
         body_budget = min((self.max_branch_insts - 7) // 2, self.instruction_limit // 2)
         ops_per_instruction = self.ops_per_inst(data_type, operation)
         bytes_per_instruction = self.bytes_per_inst(data_type)
+        max_patterns = memory_params.size_per_thread.value // (bytes_per_instruction * memory_instructions)
         unit_size = lcm(memory_instructions, memory_ratio)
         unit_pattern_repeats = unit_size // memory_instructions
         unit_memory_instructions = unit_size
@@ -511,6 +524,8 @@ class BaseISA:
         for balanced_repeats in range(1, body_budget + 1):
             minimum_arithmetic = balanced_repeats * unit_arithmetic_instructions
             minimum_patterns = balanced_repeats * unit_pattern_repeats
+            if minimum_patterns > max_patterns:
+                break
             if float(requested_ai) < float(unit_ai):
                 arithmetic_instructions = minimum_arithmetic
                 desired_patterns = round(
@@ -522,6 +537,7 @@ class BaseISA:
                 memory_pattern_repeats = min(
                     memory_pattern_repeats,
                     (body_budget - arithmetic_instructions) // (2 * memory_instructions),
+                    max_patterns,
                 )
             else:
                 memory_pattern_repeats = minimum_patterns
@@ -555,7 +571,21 @@ class BaseISA:
         if best is None:
             raise BenchParamError(f"ISA '{self.name}' cannot generate mixed benchmark for AI {requested_ai}")
         _, _, _, memory_pattern_repeats, arithmetic_instructions, achieved_ai = best
-        return arithmetic_instructions, memory_pattern_repeats, achieved_ai
+        return MixedBenchmarkParams(
+            data_type=data_type,
+            thread_affinity=memory_params.thread_affinity,
+            load_store_ratio=memory_params.load_store_ratio,
+            size_per_thread=memory_params.size_per_thread,
+            memory_level_name=memory_params.memory_level_name,
+            operation=operation,
+            point_index=point_index,
+            requested_arithmetic_intensity=requested_ai,
+            num_arithmetic_instructions=arithmetic_instructions,
+            memory_pattern_repeats=memory_pattern_repeats,
+            arith_mem_ratio=arith_mem_ratio,
+            achieved_arithmetic_intensity=achieved_ai,
+            layout_mode=memory_params.layout_mode,
+        )
 
     @staticmethod
     def _build_mixed_schedule(
@@ -637,7 +667,8 @@ class BaseISA:
             (self.max_branch_insts - PRELUDE_INSTRUCTIONS) // 2,
             self.instruction_limit // 2,
         )
-        num_instructions = params.num_ops.value // self.ops_per_inst(params.data_type, params.operation)
+        ops_per_instruction = self.ops_per_inst(params.data_type, params.operation)
+        num_instructions = max(self.minimum_arithmetic_instructions, params.num_ops.value // ops_per_instruction)
         loop_split = self._split_loop(num_instructions, max_loop_size)
         debug(
             f"generate_arithmetic: func={func_name}"
@@ -681,6 +712,7 @@ class BaseISA:
                 self.helper_registers.outer_iterator, self.helper_registers.outer_iterator, 1
             ),
             self.control_instructions.branch_nz.fmt(self.helper_registers.outer_iterator, self.OUTER_LOOP_LABEL),
+            *self.cleanup_assembly(params.data_type),
         ]
 
         # Clobbers: bench registers + implicit clobbers + helper registers used by the outer/inner loop
@@ -704,6 +736,8 @@ class BaseISA:
             frequency=frequency,
             thread_affinity=params.thread_affinity,
             nominal_frequency=context.architecture.nominal_frequency,
+            arithmetic_ops=Operations(num_instructions * ops_per_instruction),
+            runtime_requirements=self.runtime_requirements,
         )
 
     def generate_memory(self, params: MemoryBenchmarkParams, context: CARMContext) -> MicrobenchmarkFunctionSpec:
@@ -844,6 +878,7 @@ class BaseISA:
                 self.helper_registers.outer_iterator, self.helper_registers.outer_iterator, 1
             ),
             self.control_instructions.branch_nz.fmt(self.helper_registers.outer_iterator, self.OUTER_LOOP_LABEL),
+            *self.cleanup_assembly(params.data_type),
         ]
         asm_inputs = [var_num_reps, var_read_ptr]
         helper_clobbers = [
@@ -875,6 +910,7 @@ class BaseISA:
             frequency=frequency,
             thread_affinity=params.thread_affinity,
             nominal_frequency=context.architecture.nominal_frequency,
+            runtime_requirements=self.runtime_requirements,
         )
 
     def generate_mixed(self, params: MixedBenchmarkParams, context: CARMContext) -> MicrobenchmarkFunctionSpec:
@@ -969,6 +1005,7 @@ class BaseISA:
                 self.helper_registers.outer_iterator, self.helper_registers.outer_iterator, 1
             ),
             self.control_instructions.branch_nz.fmt(self.helper_registers.outer_iterator, self.OUTER_LOOP_LABEL),
+            *self.cleanup_assembly(params.data_type),
         ]
         asm_inputs = [var_num_reps, var_read_ptr]
         helper_clobbers = [
@@ -994,4 +1031,5 @@ class BaseISA:
             frequency=context.architecture.get_frequency_for_isa(self.name),
             thread_affinity=params.thread_affinity,
             nominal_frequency=context.architecture.nominal_frequency,
+            runtime_requirements=self.runtime_requirements,
         )
