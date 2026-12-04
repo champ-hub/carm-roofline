@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from carm_roofline.core import UserError
+from carm_roofline.isa import BaseISA
 
 APPLICATION_SUFFIX = "_applications.csv"
 ROOFLINE_SUFFIX = "_roofline.csv"
@@ -40,7 +41,6 @@ ROOFLINE_HEADERS = (
     "I/Cycle",
 )
 CACHE_LEVELS = ("L1", "L2", "L3", "DRAM")
-ISA_NAMES = {"scalar": "x86", "sse": "x86_sse", "avx": "x86_avx", "avx2": "x86_avx2", "avx512": "x86_avx512"}
 DATA_TYPES = {"sp": "f32", "dp": "f64"}
 
 
@@ -61,8 +61,10 @@ def _slug(value: str) -> str:
 
 
 def _normalise_isa(value: str) -> str | None:
-    stripped = value.strip()
-    return ISA_NAMES.get(stripped.lower(), stripped.lower()) or None
+    stripped = value.strip().lower()
+    if stripped == "scalar":
+        return "x86"
+    return (BaseISA.from_name(stripped).name if BaseISA.exists(stripped) else stripped) or None
 
 
 def _normalise_data_type(value: str) -> str:
@@ -275,13 +277,10 @@ def _json_records(path: Path) -> list[dict[str, Any]]:
 def _legacy_isa(value: object) -> str:
     if value is None:
         return ""
-    return {
-        "x86": "scalar",
-        "x86_sse": "sse",
-        "x86_avx": "avx",
-        "x86_avx2": "avx2",
-        "x86_avx512": "avx512",
-    }.get(str(value), str(value))
+    name = str(value)
+    if BaseISA.exists(name):
+        name = BaseISA.from_name(name).name
+    return "scalar" if name == "x86" else name
 
 
 def _legacy_precision(value: object) -> str:

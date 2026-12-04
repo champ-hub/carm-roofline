@@ -166,8 +166,8 @@ def test_detected_avx2_benchmark_compiles_and_runs(tmp_path: Path) -> None:
     from carm_roofline.architecture.detect import native_detect
 
     detected = native_detect()
-    if detected.isa is None or "x86_avx2" not in detected.isa:
-        pytest.skip("native CPU detection did not report x86_avx2")
+    if detected.isa is None or "avx2" not in detected.isa:
+        pytest.skip("native CPU detection did not report avx2")
 
     output_dir = tmp_path / "results"
     assert main(
@@ -204,7 +204,7 @@ def test_detected_avx2_benchmark_compiles_and_runs(tmp_path: Path) -> None:
     assert len(records) == 1
     record = records[0]
     assert record["type"] == "arithmetic"
-    assert record["isa"] == "x86_avx2"
+    assert record["isa"] == "avx2"
     assert record["data_type"] == "f32"
     assert record["operation"] == "add"
     assert record["num_ops"] == 32

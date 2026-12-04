@@ -45,7 +45,7 @@ class MemorySweepBenchmarkSuite(ISABenchmarkSuite):
 
         Args:
             context: CARM context with benchmarking and architecture config.
-            isa_name: Name of the ISA to generate benchmarks for (e.g., ``"x86_avx2"``).
+            isa_name: Name of the ISA to generate benchmarks for (e.g., ``"avx2"``).
 
         Returns:
             ``MemorySweepBenchmarkSuite`` containing ``NUM_SWEEP_POINTS`` benchmarks.

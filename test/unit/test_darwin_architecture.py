@@ -63,7 +63,7 @@ def test_darwin_arm_feature_detection_uses_sysctl_not_arm_system_registers(
     _patch_native_interface(monkeypatch)
 
     assert detection.detect_features(ProbeContext(family="arm")) == {
-        "isa": ["arm", "arm_neon"],
+        "isa": ["arm", "neon"],
         "arch": "arm64",
     }
 

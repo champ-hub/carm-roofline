@@ -122,22 +122,22 @@ def test_arm_load_immediate_emits_required_16_bit_words() -> None:
 
 
 def test_arm_detection_probes_vector_length_only_for_sve(monkeypatch: pytest.MonkeyPatch) -> None:
-    generic_tests = Mock(return_value=DetectedArchitecture(isa=["arm_neon", "arm_sve"], vector_length=16))
+    generic_tests = Mock(return_value=DetectedArchitecture(isa=["neon", "sve"], vector_length=16))
     monkeypatch.setattr(arm_architecture, "run_generic_tests", generic_tests)
 
     detected = arm_architecture.detect()
 
-    assert detected.isa == ["arm", "arm_neon", "arm_sve"]
+    assert detected.isa == ["arm", "neon", "sve"]
     assert detected.vector_length == 16
 
 
 def test_arm_detection_skips_vector_probe_without_sve(monkeypatch: pytest.MonkeyPatch) -> None:
-    generic_tests = Mock(return_value=DetectedArchitecture(isa=["arm_neon"]))
+    generic_tests = Mock(return_value=DetectedArchitecture(isa=["neon"]))
     monkeypatch.setattr(arm_architecture, "run_generic_tests", generic_tests)
 
     detected = arm_architecture.detect()
 
-    assert detected.isa == ["arm", "arm_neon"]
+    assert detected.isa == ["arm", "neon"]
     assert detected.vector_length is None
 
 

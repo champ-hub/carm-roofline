@@ -2,15 +2,12 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from carm_roofline.arguments import InsertsArguments, positive_int
 from carm_roofline.core import Frequency, UserError
 from carm_roofline.isa import INCOMPATIBLE_ISAS, BaseISA
 from carm_roofline.output_utils import configure_verbosity, debug, detail, format_if_container, warn
-
-if TYPE_CHECKING:
-    from carm_roofline.isa import BaseISA
 
 from .config import load_memory_topology_from_toml
 from .detect import DetectedArchitecture, detect_for_isa, native_detect
@@ -86,9 +83,7 @@ class ISAFrequencies:
         Args:
             isa_frequencies: Dict mapping ISA names to Frequency.
         """
-        self._isa_frequencies: dict[str, Frequency] = {}
-        for isa_name, freq_value in isa_frequencies.items():
-            self._isa_frequencies[isa_name] = freq_value
+        self._isa_frequencies = dict(isa_frequencies)
 
     @staticmethod
     def from_base_frequency(base_frequency: Frequency | Any, isas: list[type[BaseISA]]) -> ISAFrequencies:
@@ -293,12 +288,11 @@ class Architecture(InsertsArguments):
 
     @staticmethod
     def insert_arguments(parser: argparse.ArgumentParser) -> None:
-        from carm_roofline.isa import BaseISA
-
         parser.add_argument(
             "-i",
             "--isa",
             nargs="+",
+            type=BaseISA.canonical_name,
             choices=BaseISA.names(),
             help="Set of ISAs to test. (Default: automatically detects all available ISAs)",
         )

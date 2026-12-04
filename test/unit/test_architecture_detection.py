@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -8,6 +9,34 @@ import pytest
 import carm_roofline.architecture.detect as detection
 
 pytestmark = pytest.mark.unit
+
+
+def test_isa_argument_accepts_legacy_names_but_advertises_canonical_names() -> None:
+    from carm_roofline.architecture.architecture import Architecture
+
+    parser = argparse.ArgumentParser()
+    Architecture.insert_arguments(parser)
+
+    assert parser.parse_args(["--isa", "x86_avx2", "x86_sse"]).isa == ["avx2", "sse"]
+    help_text = parser.format_help()
+    assert "avx2" in help_text
+    assert "x86_avx2" not in help_text
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--isa", "not-an-isa"])
+
+
+def test_detected_frequency_overrides_base_frequency() -> None:
+    from carm_roofline.architecture.architecture import ISAFrequencies
+    from carm_roofline.core import Frequency
+    from carm_roofline.isa import X86AVX2
+
+    base = Frequency(2_000_000_000)
+    override = Frequency(1_500_000_000)
+    detected = detection.DetectedArchitecture(frequency=base, isa_frequencies={"avx2": override})
+
+    frequencies = ISAFrequencies.from_detected(detected, [X86AVX2])
+    assert frequencies["avx2"] == override
+    assert ISAFrequencies({"avx2": override})["avx2"] == override
 
 
 def test_native_detect_dispatches_riscv64_to_riscv_detector(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -74,7 +103,7 @@ def test_riscv_detector_uses_semantic_target_probe(monkeypatch: pytest.MonkeyPat
 
     assert attempts == ["RISCV_RVV", "RISCV_RVV_0_7_1"]
     assert detected is expected
-    assert detected.isa == ["riscv", "riscv_rvv_0_7_1"]
+    assert detected.isa == ["riscv", "rvv071"]
 
 
 def test_riscv_probe_requires_expected_semantic_result() -> None:

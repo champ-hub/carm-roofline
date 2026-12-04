@@ -12,9 +12,9 @@ def detect(threads: int = 1) -> DetectedArchitecture:
     # Build ISA list with scalar as base
     isa_list = [ArmScalar.name]
     if detected.isa:
-        if "arm_neon" in detected.isa:
+        if ArmNeon.name in detected.isa:
             isa_list.append(ArmNeon.name)
-        if "arm_sve" in detected.isa:
+        if ArmSVE.name in detected.isa:
             isa_list.append(ArmSVE.name)
 
     detected.isa = isa_list

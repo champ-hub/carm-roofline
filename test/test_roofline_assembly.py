@@ -153,6 +153,23 @@ def test_load_benchmarks(jsonl_fixture: Path) -> None:
     assert len(records) == 8
 
 
+def test_load_benchmarks_normalizes_legacy_isa_names(tmp_path: Path) -> None:
+    path = tmp_path / "benchmarks.jsonl"
+    common = {"machine": "m", "num_threads": 1, "data_type": "f64"}
+    path.write_text(
+        "".join(json.dumps(record) + "\n" for record in (
+            {**common, "type": "arithmetic", "isa": "x86_avx2"},
+            {**common, "type": "memory", "isa": "avx2", "load_store_ratio": "2:1", "cache_level": "L1"},
+            {"isa": "custom"},
+        ))
+    )
+
+    records = load_benchmarks(path)
+
+    assert [record["isa"] for record in records] == ["avx2", "avx2", "custom"]
+    assert discover_filter_options(records)["isa"] == ["avx2"]
+
+
 def test_matching_mixed_records_filters_grouped_jsonl_record(tmp_path: Path) -> None:
     """Grouped mixed records match every roof filter dimension."""
     record = {

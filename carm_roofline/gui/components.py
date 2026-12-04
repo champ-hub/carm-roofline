@@ -46,7 +46,7 @@ from carm_roofline.roofline_assembly import FilterOptions
 # Static fallback options for dropdowns (overridden at runtime when data is loaded).
 # The actual available values depend on the loaded JSONL benchmark records.
 MACHINE_OPTIONS = ["Machine A", "Machine B", "Machine C"]
-ISA_OPTIONS = ["x86_avx512", "x86_avx2", "x86_avx", "x86_sse", "arm_neon", "riscv_rvv"]
+ISA_OPTIONS = ["avx512", "avx2", "avx", "sse", "neon", "rvv"]
 LOAD_STORE_RATIO_OPTIONS = ["2:1", "1:0", "0:1", "1:1", "3:1", "4:1"]
 THREADS_OPTIONS = ["1", "2", "4", "8", "16", "32", "64", "128"]
 

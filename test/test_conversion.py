@@ -66,6 +66,28 @@ def test_legacy_application_conversion_preserves_unknowns_and_derives_bandwidth(
     assert record["legacy_source"]["row"][-2:] == ["20000.0", "2.0"]
 
 
+@pytest.mark.parametrize(("isa", "expected"), [
+    ("x86_avx2", "avx2"),
+    ("arm_neon", "neon"),
+    ("riscv_rvv_0_7_1", "rvv071"),
+    ("scalar", "x86"),
+    ("custom", "custom"),
+])
+def test_legacy_application_isa_is_normalized(tmp_path: Path, isa: str, expected: str) -> None:
+    source = tmp_path / "Machine_applications.csv"
+    _app_csv(source)
+    with source.open(newline="", encoding="utf-8") as f:
+        rows = list(csv.reader(f))
+    rows[1][3] = isa
+    with source.open("w", newline="", encoding="utf-8") as f:
+        csv.writer(f).writerows(rows)
+
+    _run(source, tmp_path / "json", "legacy-csv", "jsonl")
+
+    record = json.loads((tmp_path / "json" / "Machine" / "applications.jsonl").read_text())
+    assert record["metadata"]["isa"] == expected
+
+
 def test_legacy_roofline_conversion_does_not_fabricate_capacity_or_working_set(tmp_path: Path) -> None:
     source = tmp_path / "legacy" / "roofline" / "Machine_roofline.csv"
     _roof_csv(source)
@@ -76,6 +98,7 @@ def test_legacy_roofline_conversion_does_not_fabricate_capacity_or_working_set(t
     records = [json.loads(line) for line in (output / "Machine" / "benchmarks.jsonl").read_text().splitlines()]
     assert len(records) == 6
     assert all(record["timestamp"] == "2026-02-21T08:27:47" for record in records)
+    assert all(record["isa"] == "avx2" for record in records)
     memory = [record for record in records if record["type"] == "memory"]
     assert {record["cache_level"] for record in memory} == {"L1", "L2", "L3", "DRAM"}
     assert all("working_set_bytes" not in record and "size_per_thread_bytes" not in record for record in memory)

@@ -19,7 +19,7 @@ carm benchmark --test roofline
 # Thorough exploration of the parameter space
 # Automatically tests all parameter combinations
 carm benchmark --test roofline \
-    --isa x86 x86_avx2 x86_avx512 \
+    --isa x86 avx2 avx512 \
     --data-type f32 f64 \
     --ld-st-ratio 2:1 1:1 1:0 0:1 \
     --threads 1 4 8 16 \
@@ -52,7 +52,7 @@ carm benchmark --emit-config my_topology.toml
 
 ### Which ISAs and hardware to target (`--isa`, `--vector-length`, `--vector-lmul`, `--frequency`)
 
-By default the tool auto-detects all available ISAs on your system. Use `--isa` to restrict testing to a specific ISA (e.g. `x86_avx2`), which is useful when cross-compiling or when you only care about one vector extension. `--vector-length` overrides the detected vector register length for RVV/SVE. `--vector-lmul` sets the RISC-V LMUL group multiplier. `--frequency` overrides the detected frequency, make sure you use the correct value to avoid incorrect results. `--set-frequency` applies the aforementioned frequency (x86 only, requires root).
+By default the tool auto-detects all available ISAs on your system. Use `--isa` to restrict testing to a specific ISA (e.g. `avx2`), which is useful when cross-compiling or when you only care about one vector extension. `--vector-length` overrides the detected vector register length for RVV/SVE. `--vector-lmul` sets the RISC-V LMUL group multiplier. `--frequency` overrides the detected frequency, make sure you use the correct value to avoid incorrect results. `--set-frequency` applies the aforementioned frequency (x86 only, requires root).
 
 ### Custom cache topology (`--topology-config`, `--emit-config`)
 

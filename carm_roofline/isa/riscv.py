@@ -97,7 +97,7 @@ def _make_float_instructions_rvv() -> dict[Operation, str | _Instruction]:
 
 
 class RISCV_RVV_071(RISCVScalar, register=True):
-    name = "riscv_rvv_0_7_1"
+    name = "rvv071"
 
     TYPE_TO_VSETVL: Mapping[DataType, str] = {
         DataType.f32: "e32",
@@ -169,7 +169,7 @@ class RISCV_RVV_071(RISCVScalar, register=True):
 
 
 class RISCV_RVV(RISCV_RVV_071, register=True):
-    name = "riscv_rvv"
+    name = "rvv"
 
     # Instructions associated with each data type and operation
     bench_instructions = TypedInstructions(

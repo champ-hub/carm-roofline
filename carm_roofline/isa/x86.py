@@ -149,7 +149,7 @@ class X86Scalar(BaseX86, register=True):
 
 
 class X86SSE(X86Scalar, register=True):
-    name = "x86_sse"
+    name = "sse"
     BITS = 128
 
     bench_instructions = TypedInstructions(
@@ -215,7 +215,7 @@ class X86SSE(X86Scalar, register=True):
 
 
 class X86AVX(X86SSE, register=True):
-    name = "x86_avx"
+    name = "avx"
     BITS = 256
 
     bench_instructions = TypedInstructions(
@@ -246,7 +246,7 @@ class X86AVX(X86SSE, register=True):
 
 
 class X86AVX2(X86AVX, register=True):
-    name = "x86_avx2"
+    name = "avx2"
     BITS = 256
 
     bench_instructions = TypedInstructions(
@@ -297,7 +297,7 @@ class X86AVX2(X86AVX, register=True):
 
 
 class X86AVX512(X86SSE, register=True):
-    name = "x86_avx512"
+    name = "avx512"
     BITS = 512
 
     bench_instructions = TypedInstructions(
@@ -382,7 +382,7 @@ class X86AMX(BaseX86, register=True):
     a recurrence when reused. Memory operations never touch compute tiles.
     """
 
-    name = "x86_amx"
+    name = "amx"
     runtime_requirements = frozenset({RuntimeRequirement.AMX_BASE})
     minimum_arithmetic_instructions = 32
     # Tile memory supports a signed 32-bit displacement just like other x86
@@ -455,7 +455,7 @@ class X86AMX(BaseX86, register=True):
 class X86AMXFP16(X86AMX, register=True):
     """AMX-FP16 requires a separate CPU feature from AMX-BF16 and AMX-INT8."""
 
-    name = "x86_amx_fp16"
+    name = "amx_fp16"
     runtime_requirements = frozenset({RuntimeRequirement.AMX_FP16})
     bench_instructions = TypedInstructions(
         {

@@ -131,7 +131,7 @@ def test_cli_benchmark_runs_generated_matrix_and_roundtrips_results(
         ("f64", 2),
     }
     for record in records:
-        assert record["isa"] == "x86_sse"
+        assert record["isa"] == "sse"
         assert record["operation"] == "add"
         assert record["repetitions"] == 100
         assert record["time_seconds"] == pytest.approx(0.0025)
@@ -207,7 +207,7 @@ def test_cli_skips_incompatible_isa_and_generates_supported_results(
         for line in (tmp_path / "compatibility" / "benchmarks.jsonl").read_text(encoding="utf-8").splitlines()
     ]
     assert records
-    assert {record["isa"] for record in records} == {"x86_avx512"}
+    assert {record["isa"] for record in records} == {"avx512"}
 
 
 @pytest.mark.parametrize("test_type", ["arithmetic", "memory", "roofline", "mixed", "memory_sweep"])
@@ -294,8 +294,8 @@ def test_cli_amx_sweep_uses_actual_size_and_skips_small_points(
         json.loads(line)
         for line in (tmp_path / "sweep-sizes" / "benchmarks.jsonl").read_text(encoding="utf-8").splitlines()
     ]
-    amx = [record for record in records if record["isa"] == "x86_amx"]
-    assert any(record["isa"] == "x86_avx512" for record in records)
+    amx = [record for record in records if record["isa"] == "amx"]
+    assert any(record["isa"] == "avx512" for record in records)
     if first_size is None:
         assert len(amx) == 1
         assert any("Skipping memory sweep point 0" in warning for warning in warnings)
@@ -479,7 +479,7 @@ def test_cli_compiler_and_simulator_execute_generated_benchmark(
         "shift\n"
         "cat > \"$1\" <<'EOF'\n"
         "#!/bin/sh\n"
-        "printf '%s\\n' 'x86_sse_arith_add_f32_t1, 2.5, 100'\n"
+        "printf '%s\\n' 'sse_arith_add_f32_t1, 2.5, 100'\n"
         "EOF\n"
         "chmod +x \"$1\"\n",
         encoding="utf-8",
@@ -523,7 +523,7 @@ def test_cli_compiler_and_simulator_execute_generated_benchmark(
     result_path = output_dir / "simulated-arithmetic" / "benchmarks.jsonl"
     records = [json.loads(line) for line in result_path.read_text(encoding="utf-8").splitlines()]
     assert len(records) == 1
-    assert records[0]["name"] == "x86_sse_arith_add_f32_t1"
+    assert records[0]["name"] == "sse_arith_add_f32_t1"
     assert records[0]["repetitions"] == 100
 
 def test_cli_memory_sweep_emits_ordered_measurements(
@@ -615,7 +615,7 @@ def test_cli_roofline_writes_all_outputs(
         ]
     ) == 0
     rendered_table = table_output.getvalue()
-    assert "x86_sse" in rendered_table
+    assert "sse" in rendered_table
     assert "L1" in rendered_table
     assert "MB/s" in rendered_table
 

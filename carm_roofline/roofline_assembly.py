@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 from carm_roofline.core import ArithmeticIntensity, Bandwidth, Performance
+from carm_roofline.isa import BaseISA
 from carm_roofline.output_utils import debug, detail, info, warn
 
 
@@ -191,7 +192,11 @@ def load_benchmarks(path: Path) -> list[BenchmarkRecord]:
             stripped = line.strip()
             if stripped:
                 try:
-                    records.append(json.loads(stripped))
+                    record = json.loads(stripped)
+                    isa = record.get("isa")
+                    if isinstance(isa, str) and BaseISA.exists(isa):
+                        record["isa"] = BaseISA.from_name(isa).name
+                    records.append(record)
                 except json.JSONDecodeError as e:
                     warn(f"Skipping malformed JSON line in {path.name}: {e}")
                     continue
@@ -271,6 +276,9 @@ def load_applications(path: Path, machine: str = "") -> list[ApplicationRecord]:
                 warn(f"Skipping application record with format_version < 2.0: {fv}")
                 continue
             meta: dict[str, Any] = raw.get("metadata", {})
+            isa = meta.get("isa")
+            if isinstance(isa, str) and BaseISA.exists(isa):
+                meta["isa"] = BaseISA.from_name(isa).name
             name = meta.get("name", "")
             date = meta.get("date", "")
             command = meta.get("command", "")

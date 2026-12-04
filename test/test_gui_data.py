@@ -70,7 +70,7 @@ def test_roofstore_round_trip_preserves_all_fields() -> None:
     roof = RoofConfig(
         label="Test Roof",
         machine="Machine X",
-        isa="arm_neon",
+        isa="neon",
         num_threads=4,
         data_type="f64",
         compute_insts=["mul", "div"],
@@ -85,7 +85,7 @@ def test_roofstore_round_trip_preserves_all_fields() -> None:
     r = restored.roofs[0]
     assert r.label == "Test Roof"
     assert r.machine == "Machine X"
-    assert r.isa == "arm_neon"
+    assert r.isa == "neon"
     assert r.num_threads == 4
     assert r.data_type == "f64"
     assert r.compute_insts == ["mul", "div"]  # the field that was silently lost

@@ -37,20 +37,23 @@ int main(void)
     printf("\"x86\""); // Base x86 ISA always present
 
     if (carm_enable_amx(CARM_AMX_BF16_INT8)) {
-        printf(", \"x86_amx\"");
+        printf(", \"amx\"");
     }
     if (carm_enable_amx(CARM_AMX_FP16)) {
-        printf(", \"x86_amx_fp16\"");
+        printf(", \"amx_fp16\"");
     }
 
     if (__builtin_cpu_supports("avx512f")) {
-        printf(", \"x86_avx512\"");
+        printf(", \"avx512\"");
     }
     if (__builtin_cpu_supports("avx2")) {
-        printf(", \"x86_avx2\"");
+        printf(", \"avx2\"");
+    }
+    if (__builtin_cpu_supports("avx")) {
+        printf(", \"avx\"");
     }
     if (__builtin_cpu_supports("sse")) {
-        printf(", \"x86_sse\"");
+        printf(", \"sse\"");
     }
     printf("]\n");
 

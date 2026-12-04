@@ -31,10 +31,10 @@ carm profile --backend perf -- mpirun -np 4 ./my_mpi_app
 carm profile --backend papi --aggregation region_merged -- ./my_app
 
 # Specify one or more ISA vector widths for custom PAPI FLOPS/BYTES metrics
-carm profile --isa x86_avx2 --data-type f64 -- ./my_app
+carm profile --isa avx2 --data-type f64 -- ./my_app
 
 # Multiple ISAs — union of their FP_ARITH counters avoids counter budget overflow
-carm profile --isa x86_avx2 x86_sse x86_scalar --data-type f64 -- ./my_app
+carm profile --isa avx2 sse x86 --data-type f64 -- ./my_app
 ```
 
 ## Arguments by Category
@@ -69,7 +69,7 @@ When hardware counters can't directly count FLOPs (e.g. on older Intel or AMD CP
 
 When PAPI does not provide a FLOPS preset or floating-point instruction event, the CARM Tool can derive FLOPS from available precision- and vector-width-specific FP_ARITH counters. Specifying `--isa` limits collection to counters for those ISAs. Specifying `--data-type f32` or `f64` further restricts the counters to that precision; omitting `--data-type` keeps both precisions available.
 
-In Intel processors, specifying different `--isa` values (e.g. `--isa x86_avx2 x86_scalar`) allows the CARM Tool to use a minimal set of FP_ARITH counters, targeting only those ISAs. This helps avoid exceeding the hardware counter budget, which leads to incorrect results. If you get a warning about the resolved events not fitting the available hardware counters, try specifying fewer ISAs, omitting those your application doesn't use.
+In Intel processors, specifying different `--isa` values (e.g. `--isa avx2 x86`) allows the CARM Tool to use a minimal set of FP_ARITH counters, targeting only those ISAs. This helps avoid exceeding the hardware counter budget, which leads to incorrect results. If you get a warning about the resolved events not fitting the available hardware counters, try specifying fewer ISAs, omitting those your application doesn't use.
 
 ### Counter budget (`--merge-runs`)
 

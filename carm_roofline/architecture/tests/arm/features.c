@@ -29,10 +29,10 @@ int main(void)
 
     int features = cpu_features();
     if (features & NEON_BIT) {
-        printf(", \"arm_neon\"");
+        printf(", \"neon\"");
     }
     if (features & SVE_BIT) {
-        printf(", \"arm_sve\"");
+        printf(", \"sve\"");
     }
 
     printf("]}\n");

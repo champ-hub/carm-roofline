@@ -191,9 +191,9 @@ class ProfileConfig(InsertsArguments):
             "--isa",
             default=None,
             nargs="+",
+            type=BaseISA.canonical_name,
             choices=BaseISA.names(),
-            metavar="ISA",
-            help="ISA(s) the application exercises (e.g., x86_avx2 x86_sse x86_scalar). "
+            help="ISA(s) the application exercises (e.g., avx2 sse x86). "
             "Only the FP_ARITH counters matching these widths will be requested, "
             "leaving counter budget for PAPI_LST_INS. "
             "If ideal counters are not present, fall back to estimates.",

@@ -34,7 +34,7 @@ def _profile_values(**changes: Any) -> dict[str, Any]:
         "app_name": "test app",
         "output_dir": "/tmp/profile results",
         "metrics": ["cache-residency", "cache-line-utilization"],
-        "isa": ["x86_avx2", "x86_scalar"],
+        "isa": ["avx2", "x86"],
         "data_type": "f64",
         "merge_runs": True,
         "keep_artifacts": True,
@@ -83,3 +83,13 @@ def test_profile_page_output_directory_is_blank_with_default_placeholder() -> No
 
     assert output_dir.value == ""
     assert output_dir.placeholder == "/tmp/carm-results"
+
+
+def test_profile_isa_choices_use_canonical_names() -> None:
+    panel = build_profile_panel("/tmp/carm-results")
+    control = _find_component(panel, ProfilePanelID.ISA)
+    values = {option["value"] for option in control.options}
+
+    assert {"x86", "sse", "avx2", "neon", "rvv071"} <= values
+    assert "x86_avx2" not in values
+    assert "arm_neon" not in values

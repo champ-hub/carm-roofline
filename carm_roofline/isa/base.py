@@ -106,7 +106,7 @@ class BaseISA:
     INNER_LOOP_LABEL = "inner_loop%="
     OUTER_LOOP_LABEL = "outer_loop%="
     name: str
-    "Identifier name, should contain only alphanumeric characters, e.g., 'riscv_rvv', 'x86_avx2'"
+    "Identifier name, e.g., 'rvv' or 'avx2'."
     family: str
     "ISA family name, e.g., 'riscv', 'x86'. ISAs within the same family should be generally compatible."
     max_branch_insts: int
@@ -129,6 +129,21 @@ class BaseISA:
     # Registry of concrete ISA implementations, populated via __init_subclass__
 
     _registry: ClassVar[dict[str, type[BaseISA]]] = {}
+    _aliases: ClassVar[dict[str, str]] = {
+        "x86_scalar": "x86",
+        "x86_sse": "sse",
+        "x86_avx": "avx",
+        "x86_avx2": "avx2",
+        "x86_avx512": "avx512",
+        "x86_amx": "amx",
+        "x86_amx_fp16": "amx_fp16",
+        "arm_scalar": "arm",
+        "arm_neon": "neon",
+        "arm_sve": "sve",
+        "riscv_scalar": "riscv",
+        "riscv_rvv_0_7_1": "rvv071",
+        "riscv_rvv": "rvv",
+    }
 
     def __init_subclass__(cls, register: bool = False, **kwargs: Any) -> None:
         """Auto-register concrete ISA subclasses when they pass register=True."""
@@ -138,8 +153,13 @@ class BaseISA:
 
     @classmethod
     def from_name(cls, name: str) -> type[BaseISA]:
-        """Look up an ISA class by its name string (e.g., "x86_avx2" -> X86AVX2)."""
-        return cls._registry[name]
+        """Look up an ISA class by its canonical name or a legacy name."""
+        return cls._registry[cls._aliases.get(name, name)]
+
+    @classmethod
+    def canonical_name(cls, name: str) -> str:
+        """Return the registered name for an alias, or leave unknown names unchanged."""
+        return cls.from_name(name).name if cls.exists(name) else name
 
     @classmethod
     def names(cls) -> list[str]:
@@ -154,7 +174,7 @@ class BaseISA:
     @classmethod
     def exists(cls, name: str) -> bool:
         """Check if an ISA name is registered."""
-        return name in cls._registry
+        return cls._aliases.get(name, name) in cls._registry
 
     bench_instructions: TypedInstructions
     control_instructions: ControlInstructions

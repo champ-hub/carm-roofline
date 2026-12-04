@@ -144,7 +144,7 @@ def _make_integer_instructions_neon(suf: str, include_multiply_add: bool) -> dic
 
 
 class ArmNeon(BaseArm, register=True):
-    name = "arm_neon"
+    name = "neon"
 
     bench_instructions = TypedInstructions(
         {
@@ -213,7 +213,7 @@ def _make_integer_instructions_sve(
 
 
 class ArmSVE(BaseArm, register=True):
-    name = "arm_sve"
+    name = "sve"
 
     bench_instructions = TypedInstructions(
         {

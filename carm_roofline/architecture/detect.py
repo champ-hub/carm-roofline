@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from carm_roofline.core import Frequency, UserError
+from carm_roofline.isa import ArmNeon, ArmScalar, ArmSVE
 from carm_roofline.output_utils import debug, detail, warn
 
 if TYPE_CHECKING:
@@ -32,7 +33,7 @@ class DetectedArchitecture:
     Holds only finalized, normalized typed fields. No raw or intermediate values.
 
     Attributes:
-        isa: List of detected ISA names (e.g., ["x86", "x86_avx2"])
+        isa: List of detected ISA names (e.g., ["x86", "avx2"])
         memory_topology: System memory topology parsed from sysfs (Linux native) or None if unavailable
         vector_length: Vector register length in bytes (ARM SVE, RISC-V RVV)
         frequency: Detected processor frequency as Frequency wrapper
@@ -158,7 +159,7 @@ ARM_PROBE_SPECS = (
     ProbeSpec(
         name="vlen",
         extra_compile_args=("-march=armv8-a+sve",),
-        required_features=frozenset({"arm_sve"}),
+        required_features=frozenset({ArmSVE.name}),
     ),
     GENERIC_PROBE_SPECS[3],
 )
@@ -256,11 +257,11 @@ def detect_features(ctx: TestContext) -> dict[str, Any]:
                 neon = sysctl_int_or_none("hw.optional.arm.FEAT_AdvSIMD")
             if neon is None:
                 neon = 1
-            isa = ["arm"]
+            isa = [ArmScalar.name]
             if neon:
-                isa.append("arm_neon")
+                isa.append(ArmNeon.name)
             if sysctl_int_or_none("hw.optional.arm.FEAT_SVE"):
-                isa.append("arm_sve")
+                isa.append(ArmSVE.name)
             return {"isa": isa, "arch": platform.machine()}
 
     raw = _run_detection_test(ctx, ctx.probe_spec("features"))
