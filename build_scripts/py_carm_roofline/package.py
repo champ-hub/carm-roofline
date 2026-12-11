@@ -17,6 +17,7 @@ class PyCarmRoofline(PythonPackage):
 
     license("Apache-2.0", checked_by="Alexandre425")
 
+    version("1.6.3", sha256="fb4d2f97edcfdba191ccf8c55a90ba82861081307d25433ee5e37deadad0da75")
     version("1.4.0", sha256="54f68b175b84d0ced1fca6454346d70d7db403a046dd2bd9a3b28ed05d1e8c5b")
 
     depends_on("python@3.9:", type=("build", "run"))
