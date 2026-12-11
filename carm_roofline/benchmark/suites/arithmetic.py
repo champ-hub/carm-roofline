@@ -61,7 +61,7 @@ class ArithmeticBenchmarkSuite(ISABenchmarkSuite):
         # Cache level doesn't matter for arithmetic benchmarks, but we still need to plan thread affinity
         # This also helps us deal with SMT, ensuring threads are properly distributed across cores.
         for thread_count in benchmark.threads:
-            thread_affinity = architecture.memory_topology.plan_thread_affinity(thread_count, 1)
+            thread_affinity = architecture.plan_thread_affinity(thread_count, 1)
             for data_type, operation in product(benchmark.data_type, benchmark.instructions):
                 if operation not in isa.bench_instructions.available_operations(data_type):
                     warn(

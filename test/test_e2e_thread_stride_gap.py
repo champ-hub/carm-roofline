@@ -4,6 +4,7 @@ import ctypes
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -188,3 +189,61 @@ def test_arithmetic_only_harness_ignores_gap_without_null_pointer_arithmetic(
     assert "Combined buffer:" not in diagnostics
     assert "thread 0 read_ptr=" not in diagnostics
     assert "runtime error:" not in diagnostics
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires macOS pthread QoS")
+@pytest.mark.parametrize("preferred_qos", ["QOS_CLASS_USER_INITIATED", "QOS_CLASS_UTILITY"])
+def test_native_harness_applies_darwin_worker_qos(tmp_path: Path, preferred_qos: str) -> None:
+    """Overflow workers use background QoS, and the next measurement resets the class."""
+    harness_dir = Path(__file__).parents[1] / "carm_roofline" / "test_bench"
+    (tmp_path / "microbenchmarks.h").write_text(
+        '#include "test_bench.h"\n'
+        "#include <sys/qos.h>\n"
+        "#define CARM_DARWIN_CORE_QOS " + preferred_qos + "\n"
+        "#define CARM_DARWIN_PREFERRED_CORE_COUNT 8\n"
+        "#define DEFINE_QOS_WRAPPER(label) \\\n"
+        "static void *wrapper_##label(void *arg) { \\\n"
+        "    thread_wrapper_data_t *tdata = (thread_wrapper_data_t *)arg; \\\n"
+        "    qos_class_t qos = qos_class_self(); \\\n"
+        '    fprintf(stderr, #label " %s\\n", qos == CARM_DARWIN_CORE_QOS ? "preferred" : \\\n'
+        '            qos == QOS_CLASS_BACKGROUND ? "background" : "unexpected"); \\\n'
+        "    tdata->elapsed_ns[0] = 1; \\\n"
+        "    return NULL; \\\n"
+        "}\n"
+        "DEFINE_QOS_WRAPPER(overflow)\n"
+        "DEFINE_QOS_WRAPPER(fitting)\n"
+        "static const benchmark_metadata_t metadata_overflow = {\n"
+        '    .name = "overflow", .frequency_ghz = 1.0f, .thread_affinity = NULL,\n'
+        "    .num_threads = 10, .read_array_size_bytes = 0, .write_array_size_bytes = 0\n"
+        "};\n"
+        "static const benchmark_metadata_t metadata_fitting = {\n"
+        '    .name = "fitting", .frequency_ghz = 1.0f, .thread_affinity = NULL,\n'
+        "    .num_threads = 8, .read_array_size_bytes = 0, .write_array_size_bytes = 0\n"
+        "};\n"
+        "#define MICROBENCHMARK_LIST \\\n"
+        "    X(wrapper_overflow, &metadata_overflow) \\\n"
+        "    X(wrapper_fitting, &metadata_fitting)\n"
+    )
+    binary = tmp_path / "qos-harness"
+    subprocess.run(
+        [
+            "cc",
+            "-DNUM_RUNS=1",
+            "-pthread",
+            "-lm",
+            f"-I{tmp_path}",
+            f"-I{harness_dir}",
+            str(harness_dir / "test_bench.c"),
+            "-o",
+            str(binary),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    result = subprocess.run([str(binary)], check=True, capture_output=True, text=True)
+    rows = result.stderr.splitlines()
+    assert sorted(row for row in rows if row.startswith("overflow ")) == sorted(
+        ["overflow preferred"] * 8 + ["overflow background"] * 2
+    )
+    assert [row for row in rows if row.startswith("fitting ")] == ["fitting preferred"] * 8

@@ -89,7 +89,7 @@ class MemorySweepBenchmarkSuite(ISABenchmarkSuite):
             # Pre-compute affinity and per-thread capacity for every level.
             level_table: list[tuple[int, str, Bytes, CacheAwareThreadAffinity]] = []
             for level_num, level_name in all_targets:
-                affinity = topology.plan_thread_affinity(thread_count, level_num)
+                affinity = architecture.plan_thread_affinity(thread_count, level_num)
                 avail: Bytes = affinity.total_cache_bytes // affinity.num_threads
                 level_table.append((level_num, level_name, avail, affinity))
 

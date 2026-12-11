@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import platform
 import sys
 import traceback
 from collections.abc import Callable, Sequence
@@ -73,17 +74,35 @@ def _handle_benchmark(args: argparse.Namespace) -> int:
         warn("--set-frequency requires --frequency <value>; no frequency specified, skipping frequency set.")
         args.set_frequency = False
     exec_iface = ExecutionInterface(args)
+    benchmarking = Benchmarking(args)
+    if benchmarking.core_preference is not None:
+        if not exec_iface.is_native():
+            raise UserError("--core-preference cannot be used with --sim-cmd")
+        system, machine = platform.system(), platform.machine().lower()
+        if not (
+            (system == "Darwin" and machine in ("arm64", "aarch64"))
+            or (system == "Linux" and machine in ("x86_64", "amd64"))
+        ):
+            raise UserError("--core-preference requires Apple Silicon macOS or hybrid Intel x86-64 Linux")
     # Make exec_iface globally available for architecture feature detection
     set_execution_interface(exec_iface)
     architecture = Architecture(args)
+    if benchmarking.core_preference is not None:
+        from carm_roofline.benchmark.core_placement import resolve_core_placement
+
+        architecture.core_placement = resolve_core_placement(
+            benchmarking.core_preference, architecture, benchmarking.threads
+        )
     signature = signature_from_architecture(architecture)
     if args.name is None:
         args.name = generate_run_name(signature)
-    benchmarking = Benchmarking(args)
     run_config = RunConfig(args)
 
     context = CARMContext(
-        architecture=architecture, benchmarking=benchmarking, run_config=run_config, exec_interface=exec_iface
+        architecture=architecture,
+        benchmarking=benchmarking,
+        run_config=run_config,
+        exec_interface=exec_iface,
     )
     with maybe_set_cpu_frequency(context):
         if progress is None:

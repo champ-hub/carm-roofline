@@ -10,6 +10,26 @@ import carm_roofline.architecture.detect as detection
 
 pytestmark = pytest.mark.unit
 
+def test_linux_core_type_probe_decodes_allowed_cpus(monkeypatch: pytest.MonkeyPatch) -> None:
+    from carm_roofline.architecture.memory import CoreType
+
+    run = Mock(return_value={"core_types": {"2": "performance", "7": "efficiency"}})
+    monkeypatch.setattr(detection, "run_test", run)
+    assert detection.detect_linux_core_types() == {2: CoreType.PERFORMANCE, 7: CoreType.EFFICIENCY}
+    assert run.call_args.args[1].family == "x86"
+    assert run.call_args.kwargs["spec"].name == "core_types"
+
+
+def test_linux_core_type_probe_reports_affinity_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    from carm_roofline.core import UserError
+
+    run = Mock(side_effect=subprocess.CalledProcessError(1, "probe", stderr="sched_setaffinity CPU 2: denied\n"))
+    monkeypatch.setattr(detection, "run_test", run)
+    with pytest.raises(UserError, match="sched_setaffinity CPU 2: denied"):
+        detection.detect_linux_core_types()
+
 
 def test_isa_argument_accepts_legacy_names_but_advertises_canonical_names() -> None:
     from carm_roofline.architecture.architecture import Architecture

@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from types import SimpleNamespace
 
 import pytest
+from carm_roofline.architecture import Architecture
+from carm_roofline.architecture.config import load_memory_topology_from_toml
+from carm_roofline.architecture.core_placement import detect_core_topology
+from carm_roofline.architecture.memory import CoreType
+from carm_roofline.benchmark.core_placement import resolve_core_placement
+from carm_roofline.context import CARMContext
 from carm_roofline.architecture.memory import CacheAwareThreadAffinity, DarwinMemoryTopology, MemoryLevelInfo
 from carm_roofline.benchmark.benchmarking import LoadStoreRatio
 from carm_roofline.benchmark.generation import MemoryLayoutMode
@@ -101,7 +106,7 @@ class _DummyISA:
 
     def generate_memory(self, params, context):
         return MicrobenchmarkFunctionSpec(
-            function_name=f"mem_{params.memory_level_name.lower()}_{params.size_per_thread.value}",
+            function_name=f"mem_{params.memory_level_name.lower()}_{params.size_per_thread.value}_{len(params.thread_affinity)}",
             body="",
             read_array_size=Bytes(0),
             write_array_size=Bytes(0),
@@ -110,11 +115,14 @@ class _DummyISA:
         )
 
 
-def _make_context() -> SimpleNamespace:
+def _make_context() -> CARMContext:
     topology = _TopologyWithDRAMFinal()
-    architecture = SimpleNamespace(isa=[_DummyISA], memory_topology=topology)
+    architecture = Architecture.__new__(Architecture)
+    architecture.isa = [_DummyISA]
+    architecture.memory_topology = topology
+    architecture.core_placement = None
     benchmarking = _DummyBenchmarking()
-    return SimpleNamespace(architecture=architecture, benchmarking=benchmarking)
+    return CARMContext(architecture=architecture, benchmarking=benchmarking, exec_interface=None, run_config=None)
 
 
 def test_memory_suite_uses_dram_name_for_final_topology_level():
@@ -340,3 +348,100 @@ def test_memory_suite_generates_with_darwin_topology(monkeypatch: pytest.MonkeyP
         MemoryLayoutMode.single,
         MemoryLayoutMode.split,
     ]
+
+
+@pytest.fixture
+def apple_context(monkeypatch: pytest.MonkeyPatch) -> CARMContext:
+    sysctls = {
+        "hw.nperflevels": 2,
+        "hw.ncpu": 12,
+        "hw.memsize": 32 * 1024**3,
+        "hw.perflevel0.physicalcpu": 8,
+        "hw.perflevel0.logicalcpu": 8,
+        "hw.perflevel0.l1dcachesize": 128 * 1024,
+        "hw.perflevel0.l2cachesize": 12 * 1024**2,
+        "hw.perflevel0.cpusperl2": 4,
+        "hw.perflevel1.physicalcpu": 4,
+        "hw.perflevel1.logicalcpu": 4,
+        "hw.perflevel1.l1dcachesize": 64 * 1024,
+        "hw.perflevel1.l2cachesize": 4 * 1024**2,
+        "hw.perflevel1.cpusperl2": 4,
+    }
+    monkeypatch.setattr("carm_roofline.architecture.memory.sysctl_int_or_none", sysctls.get)
+    context = _make_context()
+    context.architecture.memory_topology = DarwinMemoryTopology()
+    context.architecture.core_topology = detect_core_topology(context.architecture.memory_topology)
+    context.benchmarking.mem_target = ["L1", "L2"]
+    return context
+
+
+def _memory_sizes(context: CARMContext) -> dict[tuple[int, str], Bytes]:
+    benchmarks = MemoryBenchmarkSuite.generate(context, "dummy_isa").get_memory_benchmarks().values()
+    return {(len(bench.params.thread_affinity), bench.cache_level): bench.params.size_per_thread for bench in benchmarks}
+
+
+def test_darwin_preferred_memory_sizes_and_overflow(apple_context: CARMContext) -> None:
+    context = apple_context
+    context.benchmarking.threads = [1, 8, 10]
+    default_sizes = _memory_sizes(context)
+    context.architecture.core_placement = resolve_core_placement(
+        CoreType.PERFORMANCE, context.architecture, context.benchmarking.threads
+    )
+    sizes = _memory_sizes(context)
+
+    assert sizes[1, "L1"] == Bytes(96 * 1024)
+    assert sizes[8, "L1"] == Bytes(96 * 1024)
+    assert sizes[8, "L2"] == Bytes(9 * 1024**2 // 4)
+    assert sizes[10, "L1"] == default_sizes[10, "L1"]
+    assert sizes[10, "L2"] == default_sizes[10, "L2"]
+
+    context.benchmarking.threads = [1, 4]
+    context.architecture.core_placement = resolve_core_placement(
+        CoreType.EFFICIENCY, context.architecture, context.benchmarking.threads
+    )
+    sizes = _memory_sizes(context)
+    assert sizes[1, "L1"] == Bytes(48 * 1024)
+    assert sizes[4, "L1"] == Bytes(48 * 1024)
+
+
+def test_darwin_preference_respects_explicit_sizes_and_topology_config(
+    apple_context: CARMContext, tmp_path
+) -> None:
+    context = apple_context
+    context.benchmarking.threads = [8]
+    context.architecture.core_placement = resolve_core_placement(CoreType.PERFORMANCE, context.architecture, [8])
+    context.benchmarking.mem_test_sizes = [Bytes(123 * 1024), Bytes(456 * 1024)]
+    sizes = _memory_sizes(context)
+    assert sizes[8, "L1"] == Bytes(123 * 1024)
+    assert sizes[8, "L2"] == Bytes(456 * 1024)
+
+    config = tmp_path / "topology.toml"
+    config.write_text(
+        '[[cache_levels]]\ninstances = 8\nsize = "32KiB"\n'
+        '[[cache_levels]]\ninstances = 1\nsize = "8MiB"\n'
+        '[[cache_levels]]\ninstances = 1\nsize = "32GiB"\n',
+        encoding="utf-8",
+    )
+    context.architecture.memory_topology = load_memory_topology_from_toml(config)
+    context.benchmarking.mem_test_sizes = None
+    configured_sizes = _memory_sizes(context)
+    context.architecture.core_placement = None
+    assert configured_sizes == _memory_sizes(context)
+
+
+@pytest.mark.parametrize("threads", [8, 10])
+def test_darwin_preference_sweep_starts_at_tenth_of_l1(
+    apple_context: CARMContext, monkeypatch: pytest.MonkeyPatch, threads: int
+) -> None:
+    context = apple_context
+    topology = context.architecture.memory_topology
+    context.benchmarking.threads = [threads]
+    context.architecture.core_placement = resolve_core_placement(CoreType.PERFORMANCE, context.architecture, [threads])
+    if threads == 8:
+        expected = 0.1 * 128 * 1024
+    else:
+        default = topology.plan_thread_affinity(threads, 1)
+        expected = 0.1 * default.cache_bytes_per_level[1].value / threads
+    monkeypatch.setattr("carm_roofline.benchmark.suites.memory_sweep.NUM_SWEEP_POINTS", 2)
+    first = next(iter(MemorySweepBenchmarkSuite.generate(context, "dummy_isa").get_memory_benchmarks().values()))
+    assert first.params.size_per_thread.value == pytest.approx(expected, abs=1)

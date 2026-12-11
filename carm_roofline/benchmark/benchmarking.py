@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import TypeVar
 
+from carm_roofline.architecture.memory import CoreType
 from carm_roofline.arguments import InsertsArguments, enum_action, positive_float, positive_int
 from carm_roofline.core import (
     ArithmeticIntensity,
@@ -165,6 +166,7 @@ class Benchmarking(InsertsArguments):
         )
         self.data_type: list[DataType] = _dedupe(args.data_type)
         self.threads: list[int] = _dedupe(args.threads)
+        self.core_preference: CoreType | None = args.core_preference
         self.interleaved: bool = args.interleaved
         self.instructions: set[ArithmeticOperation] = set(args.instruction)
         self.num_ops: Operations = Operations(args.num_ops)
@@ -241,6 +243,13 @@ class Benchmarking(InsertsArguments):
         )
         parser.add_argument(
             "--threads", nargs="+", default=[1], type=positive_int, help="Number of threads to benchmark (Default: 1)"
+        )
+        parser.add_argument(
+            "--core-preference",
+            action=enum_action(CoreType),
+            default=None,
+            help="Prefer performance or efficiency cores. macOS uses QoS hints; Linux uses CPU affinity. "
+            "Omitting this option preserves default scheduling.",
         )
         parser.add_argument(
             "--per-thread-buffer-gap",

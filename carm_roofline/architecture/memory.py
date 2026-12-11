@@ -17,6 +17,11 @@ from carm_roofline.output_utils import debug, format_if_container, warn
 _CPU_ROOT = Path("/sys/devices/system/cpu")
 
 
+class CoreType(Enum):
+    PERFORMANCE = "performance"
+    EFFICIENCY = "efficiency"
+
+
 class CacheType(Enum):
     """Cache type classification."""
 
@@ -79,10 +84,9 @@ class MemoryLevelInfo:
 class CacheAwareThreadAffinity:
     """Represents a thread affinity plan based on cache topology.
 
-    cache_bytes_per_level maps each numeric hierarchy level (cache levels and DRAM) to the total bytes
-    accessible to the selected threads at that level.  This covers all levels in the hierarchy,
-    so callers can detect unexpected caching: if size_per_thread > cache_bytes_per_level[L-1]
-    the working set will spill into level L.
+    cache_bytes_per_level maps each numeric hierarchy level to accessible bytes.
+    For core-preference plans, it stores the uniform per-worker budget multiplied
+    by the number of workers.
     """
 
     cache_level: int
@@ -504,32 +508,15 @@ class MemoryTopology:
     def num_packages(self) -> int:
         return len(self.packages)
 
-    def plan_thread_affinity(
+    def _select_cpu_ids(
         self,
         n_threads: int,
         cache_level: int,
+        eligible_cpu_ids: frozenset[int] | None = None,
+        *,
         prefer_no_smt: bool = True,
-    ) -> CacheAwareThreadAffinity:
-        """
-        Compute the optimal CPU affinity list for *n_threads* threads such that the number of distinct L*cache_level*
-        cache instancesthey collectively use is maximised (i.e. threads are spread across cache domains as widely as
-        possible).
-
-        Args:
-            n_threads: number of threads to place
-            cache_level: target cache level (1, 2, 3, …)
-            prefer_no_smt: if True, prefer placing threads on separate physical cores before using SMT siblings
-        Returns:
-            CacheAwareThreadAffinity object describing the thread affinity plan.
-        Raises:
-            ValueError: if cache_level is not present in the topology
-        """
-        if cache_level not in self.cache_instances:
-            available = self.available_cache_levels()
-            raise ValueError(f"Cache level {cache_level} not found. Available data-cache levels: {available}")
-
+    ) -> list[int]:
         instances = self.cache_instances[cache_level]
-        n_instances = len(instances)
 
         # For each cache instance build an ordered list of candidate CPUs.
         # Order: physical cores first (one thread per core), then SMT threads.
@@ -549,7 +536,9 @@ class MemoryTopology:
                     secondary.append(cpu_id)
             return primary + secondary if prefer_no_smt else sorted(cpu_set)
 
-        candidates_per_instance = [_ordered_candidates(inst) for inst in instances]
+        candidates_per_instance = [
+            _ordered_candidates(inst if eligible_cpu_ids is None else inst & eligible_cpu_ids) for inst in instances
+        ]
 
         # Round-robin across cache instances to maximise instance coverage.
         # Each round picks one CPU from each instance (in order).
@@ -568,7 +557,77 @@ class MemoryTopology:
                 break
             round_idx += 1
 
-        selected = sorted(selected)  # sort final list for easier reading
+        return sorted(selected)
+
+    def select_core_cpu_ids(
+        self,
+        n_threads: int,
+        cache_level: int,
+        preferred_cpu_ids: frozenset[int],
+        allowed_cpu_ids: frozenset[int],
+    ) -> list[int]:
+        """Select preferred physical cores, other cores, and then SMT siblings."""
+        if self.cpu_ids_are_synthetic:
+            eligible = preferred_cpu_ids if n_threads <= len(preferred_cpu_ids) else allowed_cpu_ids
+            return self._select_cpu_ids(n_threads, cache_level, eligible)
+
+        representatives: dict[tuple[int, int], int] = {}
+        for cpu_id in sorted(allowed_cpu_ids):
+            representatives.setdefault(self.cpus[cpu_id].global_core_key, cpu_id)
+        physical = frozenset(representatives.values())
+        groups = (physical & preferred_cpu_ids, physical - preferred_cpu_ids, allowed_cpu_ids - physical)
+        selected: list[int] = []
+        for group in groups:
+            selected.extend(self._select_cpu_ids(n_threads - len(selected), cache_level, group))
+            if len(selected) == n_threads:
+                break
+        return sorted(selected)
+
+    def plan_core_affinity(
+        self,
+        n_threads: int,
+        cache_level: int,
+        preferred_cpu_ids: frozenset[int],
+        allowed_cpu_ids: frozenset[int],
+    ) -> CacheAwareThreadAffinity:
+        """Plan placement with a conservative uniform cache budget per worker."""
+        if self.cpu_ids_are_synthetic and n_threads > len(preferred_cpu_ids):
+            return self.plan_thread_affinity(n_threads, cache_level)
+        selected = self.select_core_cpu_ids(n_threads, cache_level, preferred_cpu_ids, allowed_cpu_ids)
+        selected_set = frozenset(selected)
+        budgets: dict[int, Bytes] = {}
+        for level in self.available_cache_levels():
+            instances = self.cache_instances[level]
+            relevant = preferred_cpu_ids if self.cpu_ids_are_synthetic else selected_set
+            covered = frozenset().union(*(instance & relevant for instance in instances))
+            if not relevant.issubset(covered):
+                raise UserError(
+                    f"Detected cache level {level} is incomplete for --core-preference; provide --topology-config"
+                )
+            worker_budgets = [
+                self._cache_instance_sizes[level][instance]
+                // (
+                    min(n_threads, len(instance & relevant)) if self.cpu_ids_are_synthetic else len(instance & relevant)
+                )
+                for instance in instances
+                if instance & relevant
+            ]
+            budgets[level] = min(worker_budgets) * n_threads
+        return CacheAwareThreadAffinity(cache_level, selected, budgets)
+
+    def plan_thread_affinity(
+        self,
+        n_threads: int,
+        cache_level: int,
+        prefer_no_smt: bool = True,
+    ) -> CacheAwareThreadAffinity:
+        """Plan cache-aware placement and calculate cache budgets."""
+        if cache_level not in self.cache_instances:
+            available = self.available_cache_levels()
+            raise ValueError(f"Cache level {cache_level} not found. Available data-cache levels: {available}")
+        instances = self.cache_instances[cache_level]
+        n_instances = len(instances)
+        selected = self._select_cpu_ids(n_threads, cache_level, prefer_no_smt=prefer_no_smt)
 
         cache_bytes_per_level: dict[int, Bytes] = {}
         hit_instances_at_target = 0
@@ -727,6 +786,7 @@ class DarwinMemoryTopology(MemoryTopology):
             cpu_count = level.logical_cpus
             cpu_ranges.append(list(range(next_cpu_id, next_cpu_id + cpu_count)))
             next_cpu_id += cpu_count
+        self._perflevel_cpu_ids = tuple(frozenset(cpu_ids) for cpu_ids in cpu_ranges)
         all_cpu_ids = frozenset(range(total_cpus))
 
         for level, cpu_ids in zip(perflevels, cpu_ranges):
@@ -780,6 +840,11 @@ class DarwinMemoryTopology(MemoryTopology):
             )
         self._finalize()
         self.memory_layouts = (AutoMemoryLayout.auto,) * len(self._levels)
+
+    def core_type_cpu_ids(self, core_type: CoreType) -> frozenset[int]:
+        if len(self._perflevel_cpu_ids) != 2:
+            raise UserError("--core-preference requires two Apple performance levels")
+        return self._perflevel_cpu_ids[0 if core_type == CoreType.PERFORMANCE else 1]
 
     def _dram_size(self) -> Bytes:
         return Bytes(self._apple_memsize)

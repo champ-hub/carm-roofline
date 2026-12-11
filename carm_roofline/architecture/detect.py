@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from carm_roofline.isa import BaseISA
 
 from .darwin import sysctl_int_or_none
-from .memory import MemoryTopology, native_memory_topology
+from .memory import CoreType, MemoryTopology, native_memory_topology
 
 
 @dataclass
@@ -236,6 +236,17 @@ def _run_detection_test(ctx: TestContext, spec: ProbeSpec, threads: int = 1) -> 
     if not probe_path:
         return {}
     return run_test(probe_path, ctx, threads=threads, spec=spec)
+
+
+def detect_linux_core_types() -> dict[int, CoreType]:
+    """Classify CPUs in the inherited Linux affinity mask using Intel CPUID."""
+    ctx = TestContext(family="x86")
+    spec = ProbeSpec(name="core_types")
+    try:
+        result = run_test(ROOT / "tests" / "x86" / "core_types.c", ctx, spec=spec)
+    except subprocess.CalledProcessError as e:
+        raise UserError(e.stderr.strip()) from e
+    return {int(cpu_id): CoreType(core_type) for cpu_id, core_type in result["core_types"].items()}
 
 
 def detect_features(ctx: TestContext) -> dict[str, Any]:

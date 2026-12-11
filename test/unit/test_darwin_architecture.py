@@ -10,9 +10,13 @@ import carm_roofline.architecture as architecture
 import carm_roofline.architecture.detect as detection
 import carm_roofline.architecture.identity as identity
 import carm_roofline.architecture.memory as memory
+from carm_roofline.architecture.core_placement import detect_core_topology
 from carm_roofline.architecture.darwin import sysctl_int, sysctl_string
 from carm_roofline.architecture.detect import TestContext as ProbeContext
 from carm_roofline.architecture.memory import DarwinMemoryTopology, MemoryTopology
+from carm_roofline.architecture.memory import CoreType
+from carm_roofline.benchmark.core_placement import resolve_core_placement
+from carm_roofline.core import UserError
 from carm_roofline.core import Bytes
 
 pytestmark = pytest.mark.unit
@@ -140,6 +144,38 @@ def test_darwin_topology_uses_cache_sharing_and_conservative_heterogeneous_sizes
         Bytes(4 * 1024**2),
         Bytes(32 * 1024**3),
     ]
+
+
+def test_darwin_core_preference_capacity_and_warnings(monkeypatch: pytest.MonkeyPatch) -> None:
+    values = _apple_sysctls()
+    values.update({
+        "hw.ncpu": 12,
+        "hw.perflevel0.physicalcpu": 8,
+        "hw.perflevel0.logicalcpu": 8,
+    })
+    _patch_sysctls(monkeypatch, values)
+    warnings: list[str] = []
+    monkeypatch.setattr("carm_roofline.benchmark.core_placement.warn", warnings.append)
+    topology = DarwinMemoryTopology()
+    arch = SimpleNamespace(core_topology=detect_core_topology(topology))
+
+    placement = resolve_core_placement(CoreType.PERFORMANCE, arch, [1, 8, 10, 10])
+    assert placement.capacity == 8
+    assert placement.preferred_cpu_ids == frozenset(range(8))
+    assert warnings == [
+        "Requested 10 benchmark threads exceed the 8 available performance cores. "
+        "The 2 excess threads will use background QoS."
+    ]
+
+    warnings.clear()
+    with pytest.raises(UserError, match="Requested 13 benchmark threads, but only 12 logical CPUs"):
+        resolve_core_placement(CoreType.PERFORMANCE, arch, [10, 13])
+    assert warnings == []
+
+    efficiency = resolve_core_placement(CoreType.EFFICIENCY, arch, [4])
+    assert efficiency.capacity == 4
+    assert efficiency.preferred_cpu_ids == frozenset(range(8, 12))
+    assert warnings == []
 
 
 def test_darwin_topology_models_l3_sharing_per_performance_level(monkeypatch: pytest.MonkeyPatch) -> None:

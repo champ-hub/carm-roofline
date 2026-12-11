@@ -15,12 +15,21 @@ from rich.console import Console
 import pytest
 
 import carm_roofline.architecture.architecture as architecture_module
+import carm_roofline.architecture.detect as detect_module
+import carm_roofline.carm as carm_module
 import carm_roofline.benchmark.interface as benchmark_interface
 import carm_roofline.output_utils as output_utils
 from carm_roofline.architecture.detect import DetectedArchitecture
-from carm_roofline.architecture.memory import SimpleMemoryTopology
+from carm_roofline.architecture.memory import (
+    CacheDescriptor,
+    CacheType,
+    CoreType,
+    LogicalCPU,
+    MemoryTopology,
+    SimpleMemoryTopology,
+)
 from carm_roofline.carm import main
-from carm_roofline.core import Bytes, Frequency
+from carm_roofline.core import AutoMemoryLayout, Bytes, Frequency
 from carm_roofline.test_bench.builder import MicrobenchmarkFunctionSpec, render_microbenchmark_header
 
 pytestmark = pytest.mark.e2e
@@ -401,6 +410,130 @@ def test_cli_memory_benchmark_uses_topology_and_computes_bandwidth(
     assert record["repetitions"] == 100
     expected_bandwidth_gbps = 16 * 1024 * 100 / 0.0025 / 1e9
     assert record["bandwidth_gbps"] == pytest.approx(expected_bandwidth_gbps)
+
+
+@pytest.fixture
+def linux_hybrid_cli(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> io.StringIO:
+    """A hybrid machine whose inherited mask excludes one P-core sibling."""
+    topology = MemoryTopology(tmp_path)
+    all_cpus = frozenset({0, 1, 2, 3, 5, 7})
+    for core_id, siblings, size in (
+        (0, frozenset({0, 5}), 48),
+        (1, frozenset({2, 7}), 48),
+        (2, frozenset({1}), 32),
+        (3, frozenset({3}), 32),
+    ):
+        cache = CacheDescriptor(1, CacheType.DATA, Bytes(size * 1024), 8, 64, Bytes(64), siblings)
+        for cpu in siblings:
+            topology.cpus[cpu] = LogicalCPU(cpu, 0, core_id, siblings, all_cpus, [cache])
+    topology.packages = {0: sorted(all_cpus)}
+    topology._levels = []
+    topology._finalize()
+    topology.memory_layouts = (AutoMemoryLayout.auto,) * len(topology._levels)
+    detected = replace(_detected_architecture(), memory_topology=topology)
+    monkeypatch.setattr(architecture_module, "detect_for_isa", lambda _isa, threads: detected)
+    monkeypatch.setattr(
+        detect_module,
+        "detect_linux_core_types",
+        lambda: {1: CoreType.EFFICIENCY, 2: CoreType.PERFORMANCE, 3: CoreType.EFFICIENCY,
+                 5: CoreType.PERFORMANCE, 7: CoreType.PERFORMANCE},
+    )
+    monkeypatch.setattr(carm_module.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(carm_module.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(benchmark_interface, "compile_test_bench", _fake_compile)
+    monkeypatch.setattr(benchmark_interface, "run_microbenchmarks", _fake_measure)
+    errors = io.StringIO()
+    monkeypatch.setattr(output_utils, "_console_err", Console(file=errors, width=200, theme=output_utils._theme))
+    return errors
+
+
+def _hybrid_memory_args(output_dir: Path, preference: str, *threads: str) -> list[str]:
+    return [
+        "benchmark", "--isa", "x86_sse", "--test", "memory", "--data-type", "f32", "f64",
+        "--ld-st-ratio", "1:0", "--mem-target", "L1", "--threads", *threads,
+        "--core-preference", preference, "--frequency", "2GHz", "--name", preference,
+        "--output-dir", str(output_dir), "--output-fmt", "jsonl",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("preference", "threads", "expected"),
+    [
+        ("performance", ("2", "3", "5"), {
+            2: ([2, 5], 36 * 1024),
+            3: ([1, 2, 5], 24 * 1024),
+            5: ([1, 2, 3, 5, 7], 18 * 1024),
+        }),
+        ("efficiency", ("2",), {2: ([1, 3], 24 * 1024)}),
+    ],
+)
+def test_cli_linux_core_preference_affinity_and_memory(
+    linux_hybrid_cli: io.StringIO, tmp_path: Path, preference: str,
+    threads: tuple[str, ...], expected: dict[int, tuple[list[int], int]],
+) -> None:
+    output_dir = tmp_path / preference
+    assert main(_hybrid_memory_args(output_dir, preference, *threads)) == 0, linux_hybrid_cli.getvalue()
+    path = output_dir / preference / "benchmarks.jsonl"
+    records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert {(record["num_threads"], record["data_type"]) for record in records} == {
+        (count, data_type) for count in expected for data_type in ("f32", "f64")
+    }
+    for record in records:
+        affinity, size = expected[record["num_threads"]]
+        assert record["thread_affinity"] == affinity
+        assert record["size_per_thread_bytes"] == size
+    warnings = linux_hybrid_cli.getvalue()
+    for count in expected:
+        prefix = f"Requested {count} benchmark threads exceed the 2 available {preference} cores."
+        assert warnings.count(prefix) == (1 if count > 2 else 0)
+    if preference == "performance":
+        assert "The 1 excess threads will use other cores first, then available SMT siblings." in warnings
+        assert "The 3 excess threads will use other cores first, then available SMT siblings." in warnings
+
+def test_cli_reports_available_physical_core_counts_only_for_preference(
+    linux_hybrid_cli: io.StringIO, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    messages: list[str] = []
+    monkeypatch.setattr(architecture_module, "detail", messages.append)
+    args = _hybrid_memory_args(tmp_path / "with-preference", "performance", "1")
+    assert main(args) == 0, linux_hybrid_cli.getvalue()
+    report = next(message for message in messages if "Auto-detected architecture parameters" in message)
+    assert "available_physical_cores_by_type" in report
+    assert "performance: 2" in report
+    assert "efficiency: 2" in report
+
+    messages.clear()
+    monkeypatch.setattr(detect_module, "detect_linux_core_types", lambda: pytest.fail("unexpected core probe"))
+    args = _hybrid_memory_args(tmp_path / "without-preference", "performance", "1")
+    preference_index = args.index("--core-preference")
+    del args[preference_index : preference_index + 2]
+    assert main(args) == 0, linux_hybrid_cli.getvalue()
+    report = next(message for message in messages if "Auto-detected architecture parameters" in message)
+    assert "available_physical_cores_by_type" not in report
+
+
+
+@pytest.mark.parametrize(
+    ("case", "message"),
+    [
+        ("unknown", "No available performance cores for --core-preference"),
+        ("too-many", "Requested 6 benchmark threads, but only 5 logical CPUs are available with --core-preference"),
+        ("simulator", "--core-preference cannot be used with --sim-cmd"),
+    ],
+)
+def test_cli_linux_core_preference_errors(
+    linux_hybrid_cli: io.StringIO, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str, message: str,
+) -> None:
+    if case == "unknown":
+        monkeypatch.setattr(detect_module, "detect_linux_core_types", lambda: {})
+    args = _hybrid_memory_args(tmp_path / case, "performance", *("3", "6") if case == "too-many" else ("1",))
+    if case == "simulator":
+        args += ["--sim-cmd", "echo {binary}"]
+    assert main(args) == 1
+    output = linux_hybrid_cli.getvalue()
+    assert message in output
+    if case == "too-many":
+        assert "benchmark threads exceed" not in output
 
 
 @pytest.mark.parametrize(

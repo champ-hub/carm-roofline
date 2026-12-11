@@ -14,6 +14,10 @@
 #include <sys/resource.h>
 #include <time.h>
 
+#if defined(__APPLE__) && defined(CARM_DARWIN_CORE_QOS)
+#include <sys/qos.h>
+#endif
+
 #if defined(CARM_BENCH_AMX_BASE) || defined(CARM_BENCH_AMX_FP16)
 #include "../architecture/tests/x86/amx.h"
 #endif
@@ -253,10 +257,31 @@ measure_benchmark(const benchmark_metadata_t *metadata, wrapper_fn_t wrapper_fn,
         tdata[i].elapsed_ns = (uint64_t *) malloc(NUM_RUNS * sizeof(uint64_t));
     }
 
-    pthread_attr_init(&attr);
+    int attr_rc = pthread_attr_init(&attr);
+    if (attr_rc != 0) {
+        fprintf(stderr, "ERROR: pthread_attr_init failed with code %d\n", attr_rc);
+        exit(-1);
+    }
+
+#if defined(__APPLE__) && defined(CARM_DARWIN_CORE_QOS)
+    int qos_rc = pthread_attr_set_qos_class_np(&attr, CARM_DARWIN_CORE_QOS, 0);
+    if (qos_rc != 0) {
+        fprintf(stderr, "ERROR: pthread_attr_set_qos_class_np failed with code %d\n", qos_rc);
+        exit(-1);
+    }
+#endif
 
     /* Pin threads where the platform exposes the Linux affinity API. */
     for (int i = 0; i < num_threads; i++) {
+#if defined(__APPLE__) && defined(CARM_DARWIN_CORE_QOS)
+        if (i == CARM_DARWIN_PREFERRED_CORE_COUNT) {
+            qos_rc = pthread_attr_set_qos_class_np(&attr, QOS_CLASS_BACKGROUND, 0);
+            if (qos_rc != 0) {
+                fprintf(stderr, "ERROR: pthread_attr_set_qos_class_np failed with code %d\n", qos_rc);
+                exit(-1);
+            }
+        }
+#endif
 #if defined(__linux__)
         CPU_ZERO(&cpus);
         if (metadata->thread_affinity != NULL) {

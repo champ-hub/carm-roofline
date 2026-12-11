@@ -82,7 +82,7 @@ def iter_memory_benchmark_params(context: CARMContext, isa: BaseISA) -> Iterator
             for level_position, (mem_level_idx, mem_level_info) in enumerate(zip(mem_level_indices, topology_levels)):
                 if mem_level_info.name not in benchmark.mem_target:
                     continue
-                thread_affinity = topology.plan_thread_affinity(thread_count, mem_level_idx)
+                thread_affinity = architecture.plan_thread_affinity(thread_count, mem_level_idx)
                 avail_size_per_thread: Bytes = thread_affinity.total_cache_bytes // thread_affinity.num_threads
                 is_final_topology_level = mem_level_idx == mem_level_indices[-1]
                 target_size_per_thread = (

@@ -23,6 +23,7 @@ from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from carm_roofline.architecture.memory import CoreType
 from carm_roofline.core import Bandwidth, Bytes, Frequency, Operations, Seconds
 
 if TYPE_CHECKING:
@@ -111,13 +112,17 @@ def _validate_specs(functions: list[MicrobenchmarkFunctionSpec]) -> None:
 
 
 def render_microbenchmark_header(
-    functions: Iterable[MicrobenchmarkFunctionSpec], include_guard: str = HEADER_GUARD
+    functions: Iterable[MicrobenchmarkFunctionSpec],
+    include_guard: str = HEADER_GUARD,
+    *,
+    darwin_qos: tuple[CoreType, int] | None = None,
 ) -> str:
     """Render the microbenchmark header as a string.
 
     Args:
         functions: Iterable of microbenchmark function specifications.
         include_guard: Header guard name. Defaults to "MICROBENCHMARKS_H".
+        darwin_qos: Optional macOS core preference and physical core capacity.
 
     Returns:
         The rendered header as a single string.
@@ -132,6 +137,12 @@ def render_microbenchmark_header(
     requirement_defines = "\n".join(
         f"#define {requirement.value} 1" for requirement in sorted(requirements, key=lambda r: r.value)
     )
+    if darwin_qos is not None:
+        core_type, capacity = darwin_qos
+        qos_class = "QOS_CLASS_USER_INITIATED" if core_type == CoreType.PERFORMANCE else "QOS_CLASS_UTILITY"
+        requirement_defines += (
+            f"\n#define CARM_DARWIN_CORE_QOS {qos_class}\n#define CARM_DARWIN_PREFERRED_CORE_COUNT {capacity}"
+        )
 
     # Each function's body is the complete function definition, just concatenate them
     functions_code = "\n\n".join(fn.body.rstrip() for fn in fn_list)
@@ -193,6 +204,8 @@ def create_microbenchmark_header(
     benchmarks: Iterable[BaseBenchmark],
     output_path: Path,
     include_guard: str = HEADER_GUARD,
+    *,
+    darwin_qos: tuple[CoreType, int] | None = None,
 ) -> Path:
     """Generate microbenchmarks.h from function specifications.
 
@@ -204,13 +217,14 @@ def create_microbenchmark_header(
         output_path: Destination path for the generated header.
                      Defaults to test_bench/microbenchmarks.h.
         include_guard: Optional include guard override.
+        darwin_qos: Optional macOS core preference and physical core capacity.
 
     Returns:
         Path to the written file.
     """
     output_path.parent.mkdir(parents=True, exist_ok=True)
     specs = [bench.spec for bench in benchmarks]
-    content = render_microbenchmark_header(specs, include_guard=include_guard)
+    content = render_microbenchmark_header(specs, include_guard=include_guard, darwin_qos=darwin_qos)
     debug(f"Writing microbenchmark header to {output_path}")
     output_path.write_text(content)
     return output_path

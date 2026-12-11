@@ -10,8 +10,9 @@ from carm_roofline.isa import INCOMPATIBLE_ISAS, BaseISA
 from carm_roofline.output_utils import configure_verbosity, debug, detail, format_if_container, warn
 
 from .config import load_memory_topology_from_toml
+from .core_placement import CorePlacement, CoreTopology, detect_core_topology
 from .detect import DetectedArchitecture, detect_for_isa, native_detect
-from .memory import MemoryTopology, MemoryTopologyLike
+from .memory import CacheAwareThreadAffinity, MemoryTopology, MemoryTopologyLike
 
 
 def check_isa_compatibility(selected_isas: list[type[BaseISA]]) -> None:
@@ -178,6 +179,9 @@ class Architecture(InsertsArguments):
     """
 
     memory_topology: MemoryTopologyLike
+    detected_memory_topology: MemoryTopology | None
+    core_topology: CoreTopology | None
+    core_placement: CorePlacement | None
     frequency: ISAFrequencies
     nominal_frequency: Frequency | None
     vector_length: int | None
@@ -206,6 +210,7 @@ class Architecture(InsertsArguments):
         # vector_lmul is CLI-only (RISC-V specific, never auto-detected)
         self.vector_lmul: int | None = args.vector_lmul
 
+        self.detected_memory_topology = detected.memory_topology
         # Get memory topology - prefer TOML config, then detected, else error
         if args.topology_config is not None:
             # TOML config override: load memory hierarchy from file
@@ -268,12 +273,24 @@ class Architecture(InsertsArguments):
         # TODO: warn when specifying avx512 AND other x86 isa AND a
         # specific frequency (since avx512 freq is typically lower)
 
-        # Format every dict value, then format the dict itself
-        detected_str = format_if_container(
-            {k: format_if_container(v) for k, v in detected.__dict__.items() if v is not None}
+        self.core_topology = (
+            detect_core_topology(detected.memory_topology)
+            if getattr(args, "core_preference", None) is not None
+            else None
         )
+        self.core_placement = None
+        detected_parameters = {k: v for k, v in detected.__dict__.items() if v is not None}
+        if self.core_topology is not None and self.core_topology.classifications:
+            detected_parameters["available_physical_cores_by_type"] = self.core_topology.physical_counts()
+        detected_str = format_if_container({k: format_if_container(v) for k, v in detected_parameters.items()})
         detail(f"Auto-detected architecture parameters:\t{detected_str}")
         self._replace_and_warn(args, detected)
+
+    def plan_thread_affinity(self, n_threads: int, cache_level: int) -> CacheAwareThreadAffinity:
+        topology = self.memory_topology
+        if self.core_placement is None:
+            return topology.plan_thread_affinity(n_threads, cache_level)
+        return self.core_placement.plan_thread_affinity(n_threads, cache_level, topology)
 
     def get_frequency_for_isa(self, isa_name: str) -> Frequency:
         """Get the frequency wrapper for a specific ISA.

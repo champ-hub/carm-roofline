@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn, TimeRemainingColumn
 
+from carm_roofline.architecture.memory import DarwinMemoryTopology
 from carm_roofline.core import UserError
 from carm_roofline.output_utils import Verbosity, debug, detail, get_console, warn
 from carm_roofline.test_bench.builder import (
@@ -208,7 +209,13 @@ def run_full_benchmark(
         generated_header = workspace / "microbenchmarks.h"
         generated_binary = workspace / "benchmark"
 
-        create_microbenchmark_header(canonical_benchmarks, generated_header)
+        placement = context.architecture.core_placement
+        darwin_qos = (
+            (placement.core_type, placement.capacity)
+            if placement is not None and isinstance(placement.topology, DarwinMemoryTopology)
+            else None
+        )
+        create_microbenchmark_header(canonical_benchmarks, generated_header, darwin_qos=darwin_qos)
 
         if context.run_config.dry_run:
             if progress_callback is not None:
@@ -217,7 +224,10 @@ def run_full_benchmark(
             return isa_suites
 
         if sys.platform == "darwin" and context.exec_interface.sim_cmd is None:
-            warn("CPU pinning is unavailable on macOS; benchmark threads run unpinned and may be rescheduled.")
+            if darwin_qos is None:
+                warn("CPU pinning is unavailable on macOS; benchmark threads run unpinned and may be rescheduled.")
+            else:
+                warn("macOS uses QoS hints, not CPU pinning; benchmark threads may run on either core type.")
 
         if progress_callback is not None:
             progress_callback({"event": "stage", "stage": "compiling"})
